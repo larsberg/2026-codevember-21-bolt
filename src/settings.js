@@ -1,0 +1,101 @@
+import { applyStudioPalette } from './studio-palettes.js';
+import { defaultLighting, validateLighting } from './lighting-settings.js';
+import { defaultMaterials, validateMaterials } from './material-settings.js';
+import { defaultPaletteLibrary, validatePaletteLibrary, libraryPalettes } from './palette-library.js';
+export const DEFAULT_CAMERA = { yaw: 23, elevation: 24, distance: 13.8, minDistance: .75, maxDistance: 600, offsetX: 0, offsetY: 0, offsetZ: 0 };
+const backgroundFields = (start, stop) => ({
+  backgroundStart: ['Gradient start (center)', start],
+  backgroundStop: ['Gradient stop (edge)', stop],
+});
+const waveforms = ['sine', 'triangle', 'sawtooth', 'square'];
+
+export const fields = {
+  generation: { seed: ['Seed', 21, 0, 0xffffffff, 1] },
+  motion: {
+    playing: ['Playing', true], speed: ['Motion speed (×)', 1, .25, 3, .05],
+  },
+  drafting: { darkMode: ['Dark Mode', false] },
+  darkPalette: backgroundFields('#252d3a', '#141920'),
+  studio: { ...backgroundFields('#fffdf7', '#f0e9d9'), exposure: ['Exposure', 1, .1, 3, .01], shadowOpacity: ['Shadow opacity', .48, 0, 1, .01] },
+  bloom: { enabled: ['Enable bloom', false], strength: ['Bloom strength', .85, 0, 4, .05], radius: ['Bloom radius', .45, 0, 1, .01], threshold: ['Bloom threshold', 1.4, 0, 3, .01] },
+  focus: { enabled: ['Tilt blur', false], tilt: ['Sharp band angle °', 0, -85, 85, 1], band: ['Sharp band half-width', .18, .02, .5, .01], strength: ['Blur amount', 1.5, 0, 8, .1], offset: ['Band vertical offset', 0, -.5, .5, .01] },
+  audio: {
+    enabled: ['Sound', true], volume: ['Master volume', .3, 0, 1, .01],
+  },
+  bassVoice: {
+    level: ['Level', .65, 0, 3, .01],
+    note: ['Root pitch (MIDI)', 40, 16, 72, 1],
+    waveform: ['Waveform', 'sine', waveforms],
+    hold: ['Note length (s)', .14, .08, 3, .01],
+    attack: ['Attack (s)', .005, .002, .35, .001],
+    decay: ['Decay (s)', .18, .02, 1.5, .01],
+    sustain: ['Sustain', .12, 0, 1, .01],
+    release: ['Release (s)', .18, .01, 1.2, .01],
+    cutoff: ['Filter cutoff (Hz)', 2100, 40, 5000, 1],
+    resonance: ['Filter resonance', 2.6, 0, 20, .1],
+    sweep: ['Filter sweep', 1.2, 0, 5, .05],
+  },
+  visibility: { fps: ['Show frame-rate meter', false] },
+  camera: {
+    yaw: ['Yaw', DEFAULT_CAMERA.yaw, -360, 360, .1], elevation: ['Elevation', DEFAULT_CAMERA.elevation, -85, 85, .1],
+    distance: ['Distance', DEFAULT_CAMERA.distance, .1, 10000, 'any'],
+    minDistance: ['Minimum distance', DEFAULT_CAMERA.minDistance, .1, 10000, 'any'],
+    maxDistance: ['Maximum distance', DEFAULT_CAMERA.maxDistance, .1, 10000, 'any'],
+    offsetX: ['Target X', 0, -200, 200, .01],
+    offsetY: ['Target Y', 0, -200, 200, .01], offsetZ: ['Target Z', 0, -200, 200, .01],
+  },
+};
+
+
+export function defaultSetup() {
+  const result = Object.fromEntries(Object.entries(fields).map(([group, entries]) => [group,
+    Object.fromEntries(Object.entries(entries).map(([key, [, initial]]) => [key, initial]))]));
+  result.version = 2;
+  result.sketch = '21-bolt';
+  result.lighting = defaultLighting(); result.materials = defaultMaterials();
+  result.lighting.spotlight.enabled = false;
+  result.lighting.directional.enabled = true;
+  Object.assign(result.lighting.directional, { intensity: 2.05, offsetX: -8, height: 7, offsetZ: 1.5 });
+  Object.assign(result.lighting.fill, { enabled: true, color: '#e4edff', intensity: .65, offsetX: 5, height: 4, offsetZ: -7 });
+  result.lighting.hemisphere.intensity = .72;
+  result.lighting.environment.intensity = .78;
+  Object.assign(result.lighting.occlusion, { enabled: false, intensity: .35, radius: .16 });
+  result.paletteLibrary = defaultPaletteLibrary();
+  result.paletteId = 'ink';
+  result.lighting = applyStudioPalette(result.lighting, result.paletteId);
+  return result;
+}
+export function validateSetup(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw Error('Invalid setup.');
+  if (value.sketch !== undefined && value.sketch !== '21-bolt') throw Error('Expected a 21-bolt setup file.');
+  if (value.version !== undefined && ![0, 1, 2].includes(value.version)) throw Error('Unsupported setup version.');
+  const result = defaultSetup();
+  if ((value.version ?? 0) < 1) {
+    const motion = value.motion ?? {};
+    value = { ...value, motion: { ...motion, speed: motion.speed ?? motion.windSpeed ?? motion.feedSpeed ?? motion.weaveSpeed } };
+    for (const group of ['studio', 'darkPalette']) {
+      const color = value[group]?.background;
+      if (typeof color === 'string') value[group] = { backgroundStart: color, ...value[group] };
+    }
+  }
+  for (const [group, entries] of Object.entries(fields)) for (const [key, [, initial, min, max, step]] of Object.entries(entries)) {
+    const x = value[group]?.[key] ?? result[group][key];
+    const valid = Array.isArray(min) ? min.includes(x)
+      : typeof initial === 'number' ? Number.isFinite(x) && x >= min && x <= max && (step !== 1 || Number.isInteger(x))
+      : typeof initial === 'boolean' ? typeof x === 'boolean' : typeof x === 'string' && /^#[0-9a-f]{6}$/i.test(x);
+    if (!valid) throw Error(`Invalid ${group}.${key}.`);
+    result[group][key] = x;
+  }
+  const camera = result.camera;
+  if (camera.minDistance > camera.maxDistance) throw Error('Minimum camera distance exceeds maximum distance.');
+  camera.distance = Math.min(camera.maxDistance, Math.max(camera.minDistance, camera.distance));
+  result.lighting = validateLighting(Object.fromEntries(Object.entries(result.lighting).map(([key, defaults]) => [key, { ...defaults, ...value.lighting?.[key] }])));
+  result.materials = validateMaterials(value.materials);
+  if ((value.version ?? 0) < 2 && result.materials.body.color === '#f8f4e9') {
+    result.materials.body.color = '#ffffff';
+  }
+  result.paletteLibrary = validatePaletteLibrary(value.paletteLibrary ?? result.paletteLibrary);
+  result.paletteId = value.paletteId ?? result.paletteId;
+  if (!libraryPalettes(result.paletteLibrary).some(p => p.id === result.paletteId)) throw Error('Invalid palette.');
+  return result;
+}
