@@ -50,12 +50,12 @@ export function createControls({settings,change,applySeed,save,reload,copySettin
         <section id="panel-palettes" role="tabpanel" aria-labelledby="tab-palettes" hidden>${paletteWorkshopMarkup()}</section>
         <section id="panel-audio" role="tabpanel" aria-labelledby="tab-audio" hidden>
           <div class="audio-toolbar"><button type="button" class="audio-start">Enable sounds</button><button type="button" class="audio-stop">Mute sounds</button></div>
-          <p class="audio-status" role="status"></p>${group('audio',['volume'])}
+          <p class="audio-status" role="status"></p>${group('audio',['arrangement','volume'])}
         </section>
         <section id="panel-materials" role="tabpanel" aria-labelledby="tab-materials" hidden>${materialControlsMarkup()}</section>
         <section id="panel-lighting" role="tabpanel" aria-labelledby="tab-lighting" hidden><p class="control-heading">Studio</p>${group('studio')}${lightingControlsMarkup()}<details class="material-group"><summary>Bloom</summary>${group('bloom')}</details></section>
-        <section id="panel-camera" role="tabpanel" aria-labelledby="tab-camera" hidden><div class="camera-controls">${group('camera')}</div><button class="reset-camera">Reset view</button><details class="material-group"><summary>Tilt blur</summary>${group('focus')}</details></section>
-        <section id="panel-info" role="tabpanel" aria-labelledby="tab-info" hidden><p class="camera-hint">Left-drag to orbit. Right-drag to pan. Scroll to zoom.</p><p class="camera-hint">P pause · H controls · M sound</p></section>
+        <section id="panel-camera" role="tabpanel" aria-labelledby="tab-camera" hidden>${group('cameraDamping')}<div class="camera-controls">${group('camera')}</div><button class="reset-camera">Reset view</button><details class="material-group"><summary>Tilt blur</summary>${group('focus')}</details></section>
+        <section id="panel-info" role="tabpanel" aria-labelledby="tab-info" hidden><p class="camera-hint">Drag with the left mouse button or one finger to orbit.</p><p class="camera-hint">P pause · H controls · M sound</p></section>
       </fieldset></div>
     </aside>`);
   const query=s=>shell.querySelector(s),drawer=query('.control-panel'),toggle=query('.drawer-toggle');

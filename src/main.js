@@ -4,7 +4,7 @@ import './style.css';
 import './mesh-style.css';
 import {
   Color, NeutralToneMapping, DirectionalLight, HemisphereLight, PCFShadowMap,
-  MOUSE, TOUCH, PerspectiveCamera, PMREMGenerator, Scene, SpotLight, SRGBColorSpace, Vector3, WebGLRenderer,
+  PerspectiveCamera, PMREMGenerator, Scene, SpotLight, SRGBColorSpace, Vector3, WebGLRenderer,
 } from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
@@ -48,8 +48,6 @@ const camera = new PerspectiveCamera(VERTICAL_FOV, innerWidth / innerHeight, .1,
 const groundCamera = camera.clone();
 const orbit = new OrbitControls(groundCamera, canvas);
 configureOrbitInputs(orbit);
-orbit.mouseButtons = { LEFT: MOUSE.ROTATE, MIDDLE: MOUSE.DOLLY, RIGHT: MOUSE.PAN };
-orbit.enablePan = true; orbit.touches = { ONE: TOUCH.ROTATE, TWO: TOUCH.DOLLY_PAN };
 orbit.minPolarAngle = .09; orbit.maxPolarAngle = Math.PI - .09;
 const cameraOrigin = new Vector3(0,(FLOOR+2)*SCENE_SCALE,0);
 const pmrem = new PMREMGenerator(renderer), room = new RoomEnvironment();
@@ -163,6 +161,9 @@ function change(group, key, value) {
   settings = validateSetup(next);
   if (group === 'physics') {
     simulation.configurePhysics(settings.physics);
+    controls?.set(settings);
+  } else if (group === 'cameraDamping') {
+    simulation.shot.setDamping(settings.cameraDamping);
     controls?.set(settings);
   } else if (group === 'motion') {
     simulation.configureMotion(settings.motion);

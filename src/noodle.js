@@ -22,7 +22,8 @@ export function createNoodle() {
   mesh.name = 'Noodle';
   mesh.frustumCulled = false;
   let chain, movingPath, floorBody, floorShape, boneScale = 1, radius = RADIUS, verticalRadius = RADIUS;
-  let solverGravity = 0, floorLift = 0;
+  let solverGravity = 0, floorLift = 0, midpointPull = 0;
+  const midpoint = new Vector3();
   const center = new Vector3(), tangent = new Vector3(), localHead = new Vector3();
   const down = new Vector3(), side = new Vector3(), lastTangent = new Vector3(), twist = new Quaternion();
   const tailDown = new Vector3().fromBufferAttribute(vertices,0).sub(path.getPointAt(0)).normalize();
@@ -50,9 +51,26 @@ export function createNoodle() {
     guide.weight = flight.weight;
     localHead.lerp(guide.points[0],flight.weight);
   }
+  function guideSway({angle,radius,archHeight,weight}) {
+    // Walk back along the head's flight path by one link per station. A
+    // steeper climb covers less horizontal angle for the same link length.
+    const linkLength = length*boneScale/LENGTH_SEGMENTS;
+    let phase = angle;
+    const headX = radius*Math.sin(angle), headZ = -radius*Math.cos(angle);
+    const headY = archHeight*Math.sin(angle)**2;
+    for (let i=1;i<=LENGTH_SEGMENTS;i++) {
+      const slope = archHeight*Math.sin(2*phase);
+      const midpoint = phase-.5*linkLength/Math.hypot(radius,slope);
+      phase -= linkLength/Math.hypot(radius,archHeight*Math.sin(2*midpoint));
+      guide.points[i].set(radius*Math.sin(phase)-headX,archHeight*Math.sin(phase)**2-headY,
+        -radius*Math.cos(phase)-headZ).divideScalar(boneScale).add(localHead);
+    }
+    guide.weight = weight;
+  }
   // The joint solver works in bind-pose units. Scale its solved pose about
   // the floor for both the wireframe and the points that exert real forces.
   function scaleChainPoint(target) {
+    if (midpointPull) target.lerp(midpoint,midpointPull);
     target.sub(pivot).multiplyScalar(boneScale).add(pivot);
     // Keep the bottom ring on the floor as link spacing changes independently of thickness.
     target.y += verticalRadius-RADIUS*boneScale+floorLift;
@@ -126,7 +144,7 @@ export function createNoodle() {
         floorShape = floorBody.createBox({halfExtents:{x:100,y:.5,z:100},friction:.2});
       }
     },
-    step(dt,target,lengthScale,radiusScale,gravity,flight,{heightRatio = 1, groundWidth = 1, holdPose = false} = {}) {
+    step(dt,target,lengthScale,radiusScale,gravity,flight,{heightRatio = 1, groundWidth = 1, holdPose = false, sway, gather = 0} = {}) {
       boneScale = lengthScale;
       radius = RADIUS*radiusScale;
       verticalRadius = radius*heightRatio;
@@ -138,10 +156,14 @@ export function createNoodle() {
         }
         localHead.copy(target).sub(pivot).divideScalar(boneScale).add(pivot);
         localHead.y = FLOOR+RADIUS+(target.y-FLOOR-RADIUS)/boneScale;
-        if (flight) guideCoil(flight);
+        if (sway) guideSway(sway);
+        else if (flight) guideCoil(flight);
         chain.move(localHead);
-        chain.update(dt,flight ? guide : undefined);
+        chain.update(dt,(flight || sway) ? guide : undefined);
       }
+      // Gather around the solved chain where it landed, even far from its bind pose.
+      midpointPull = .78*gather;
+      if (midpointPull) movingPath.getPoint(.5,midpoint);
       floorLift = 0;
       let lowestY = Infinity;
       for (let i=0;i<=LENGTH_SEGMENTS;i++) {

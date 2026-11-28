@@ -1,9 +1,19 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { PerspectiveCamera, Vector3 } from 'three';
+import { MOUSE, PerspectiveCamera, TOUCH, Vector3 } from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { applyCameraView, captureCameraView } from '../src/camera.js';
+import { applyCameraView, captureCameraView, configureOrbitInputs } from '../src/camera.js';
 import { validateSetup } from '../src/settings.js';
+
+test('canvas input permits orbit and disables zoom and pan gestures', () => {
+  const orbit = new OrbitControls(new PerspectiveCamera());
+  configureOrbitInputs(orbit);
+  assert.equal(orbit.enableRotate,true);
+  assert.equal(orbit.enableZoom,false);
+  assert.equal(orbit.enablePan,false);
+  assert.deepEqual(orbit.mouseButtons,{LEFT:MOUSE.ROTATE,MIDDLE:null,RIGHT:null});
+  assert.deepEqual(orbit.touches,{ONE:TOUCH.ROTATE,TWO:null});
+});
 
 test('camera limits clamp the live orbit and survive view capture and reload', () => {
   const camera = new PerspectiveCamera(42, 1, .1, 900);

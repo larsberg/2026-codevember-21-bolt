@@ -48,10 +48,18 @@ test('the inherited setup API round-trips the studio and rejects foreign writes'
     setup.drafting.darkMode = true;
     setup.audio.enabled = false;
     setup.audio.volume = .48;
+    setup.audio.arrangement = 'Chamber Chorus';
+    assert.equal(validateSetup({audio:{volume:.48}}).audio.arrangement,'Chamber Chorus');
+    for (const name of ['Willow Harp','Processional Brass','Singing Iron']) {
+      const {audio} = validateSetup({audio:{enabled:false,volume:.48,arrangement:name}});
+      assert.deepEqual(audio,{enabled:false,volume:.48,arrangement:'Chamber Chorus'});
+    }
+    assert.equal(validateSetup({audio:{arrangement:'Original'}}).audio.arrangement,'Original');
     setup.materials.body.roughness = .16;
     setup.materials.body.wireframe = true;
     setup.paletteId = 'glacier';
     setup.camera.distance = 12;
+    setup.cameraDamping = {position:0,aim:1.25};
     setup.visibility.fps = true;
     setup.visibility.noodle = true;
 
@@ -69,6 +77,7 @@ test('the inherited setup API round-trips the studio and rejects foreign writes'
     assert.deepEqual((await request('GET')).value, setup);
 
     assert.deepEqual(validateSetup({}), defaults);
+    assert.deepEqual(validateSetup({version:2,camera:{distance:10}}).cameraDamping,{position:.35,aim:.35});
     assert.equal(validateSetup({visibility:{fps:true}}).visibility.noodle,false);
     const oldGravity = validateSetup({physics:{gravity:13}}).physics;
     assert.equal(oldGravity.marchGravity,13);

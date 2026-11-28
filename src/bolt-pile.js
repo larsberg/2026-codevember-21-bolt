@@ -25,7 +25,7 @@ const flightRoute = new CatmullRomCurve3([
   [0,0,0], [4,2,-3], [5,6,-6], [1,9,-5], [-3,7,-2],
   [-5,4,2], [-2,2,5], [2,3,5], [3,5,2], [0,2,1],
 ].map(([x,y,z])=>new Vector3(x,y,z)),true);
-const airborne = state => state===BOLT_STATE.ROLLERCOASTER || state===BOLT_STATE.SPREAD;
+const usesCoilGuide = state => state===BOLT_STATE.ROLLERCOASTER || state===BOLT_STATE.SPREAD;
 const FLIGHT_SCALE = 2.15;
 
 export function createBoltPile(settings,standingNotes = []) {
@@ -52,7 +52,7 @@ export function createBoltPile(settings,standingNotes = []) {
     groundHalfWidth = halfWidth;
     physics.removeBody(previous);
   }
-  const shot = createNoodleCamera(physics,noodle,settings.camera);
+  const shot = createNoodleCamera(physics,noodle,settings.camera,settings.cameraDamping);
   const random = randomSource(settings.generation.seed);
   for (let i=models.length-1; i>0; i--) {
     const j = Math.floor(random()*(i+1));
@@ -103,7 +103,9 @@ export function createBoltPile(settings,standingNotes = []) {
   const weights = new Vector4(1,0,0,0), fromWeights = weights.clone(), toWeights = weights.clone();
   let flightBeat = 0, swayBeat = 0, swayWeight = 0, fromSway = 0;
   let phrase = SCORE_CUES[0], phraseBeats = 0;
+  let finalPile = 0, fromFinalPile = 0, landingPull = 1;
   const swayOrigin = new Vector3();
+  const sway = {angle:0,radius:9.5,archHeight:0,weight:0};
   let scoreCue = SCORE_CUES[0], manualCue;
   const flight = {phase:0,turns:0,direction:new Vector3(),motion:settings.motion,weight:0};
   let spreadAngle = 0, exitAngle = 0;
@@ -117,6 +119,7 @@ export function createBoltPile(settings,standingNotes = []) {
     const {position:lane,birthRotation,batch} = bolt;
     const model = batch.model;
     const bounds = Math.hypot(Math.max(-model.low,model.high),model.radius);
+    bolt.bounds = bounds;
     const position = shot.dropEntry(lane,bounds);
     // Enter already falling. Aim back at the seeded lane on low camera orbits.
     const linearVelocity = lane.clone().sub(position).divideScalar(DROP_AIRTIME);
@@ -193,7 +196,7 @@ export function createBoltPile(settings,standingNotes = []) {
 
   function enter(next, restart = false) {
     if (next === state && !restart) return;
-    if (airborne(state)) {
+    if (usesCoilGuide(state) || state===BOLT_STATE.SWAY) {
       headTarget.y = headHome.y;
     }
     state = next;
@@ -205,24 +208,25 @@ export function createBoltPile(settings,standingNotes = []) {
     phraseBeats = ((following?.cycle ?? CHORUS_BARS)-phrase.cycle)*BEATS_PER_BAR;
     exitAngle = Math.atan2(Math.sin(spreadAngle),Math.cos(spreadAngle));
     fromSway = swayWeight;
+    fromFinalPile = finalPile;
     fromWeights.copy(weights);
     toWeights.set(Number(next===BOLT_STATE.DROP),Number(next===BOLT_STATE.MARCHING),Number(next===BOLT_STATE.ROLLERCOASTER),Number(next===BOLT_STATE.SPREAD));
     transitionProgress = 0;
-    if (next === BOLT_STATE.MARCHING || next===BOLT_STATE.SWAY || airborne(next)) {
+    if (next === BOLT_STATE.MARCHING || next===BOLT_STATE.SWAY || usesCoilGuide(next) || (phrase.finalPile && next===BOLT_STATE.DROP)) {
       noodle.startChain(properties);
       chainStarted = true;
     }
     if (next === BOLT_STATE.SWAY) {
       swayBeat = 0;
-      swayOrigin.copy(headTarget);
-      headTarget.y = headHome.y;
+      noodle.spinePoint(1,swayOrigin);
+      noodle.unlockFlight();
     }
     if (next === BOLT_STATE.MARCHING) {
       marchBeat = marchTravel = 0;
       marchScale = 1;
       turn.set(0,0,0);
     }
-    if (airborne(next)) {
+    if (usesCoilGuide(next)) {
       flightBeat = 0;
       flight.phase = 0;
       noodle.spinePoint(1,takeoff);
@@ -253,6 +257,7 @@ export function createBoltPile(settings,standingNotes = []) {
     transitionProgress = Math.min(1,transitionProgress+dt/blendSeconds);
     const blend = transitionAmount(transitionProgress,1);
     weights.lerpVectors(fromWeights,toWeights,blend);
+    finalPile = MathUtils.lerp(fromFinalPile,Number(!!phrase.finalPile),blend);
     swayWeight = MathUtils.lerp(fromSway,Number(state===BOLT_STATE.SWAY),blend);
     const blendedGravity = stateGravity();
     if (blendedGravity !== gravity) {
@@ -263,8 +268,12 @@ export function createBoltPile(settings,standingNotes = []) {
     spreadAngle = state===BOLT_STATE.SPREAD
       ? (spreadAngle+MathUtils.degToRad(flight.motion.spreadRotation)*dt*weights.w)%(2*Math.PI)
       : exitAngle*(1-blend);
-    const inFlight = airborne(state);
-    const holdPose = state===BOLT_STATE.SPREAD && transitionProgress===1;
+    const coil = usesCoilGuide(state);
+    const settling = phrase.finalPile && state===BOLT_STATE.DROP;
+    const holdPose = settling || (state===BOLT_STATE.SPREAD && transitionProgress===1);
+    // Once the tonic releases, hold the landing site still. Let go over the
+    // last downbeat so gravity and contact friction finish the pile at rest.
+    landingPull = settling ? 1-MathUtils.smoothstep(cycle,CHORUS_BARS-1,CHORUS_BARS-.5) : 1;
     if (state === BOLT_STATE.MARCHING) {
       const previousTurnX = turn.x;
       marchBeat = nextBeat(marchBeat,MARCH_START,MARCH_BEATS,dt);
@@ -283,12 +292,15 @@ export function createBoltPile(settings,standingNotes = []) {
     } else if (state===BOLT_STATE.SWAY) {
       swayBeat = nextBeat(swayBeat,phrase.cycle,manualCue ? Infinity : phraseBeats,dt);
       const bars = swayBeat/BEATS_PER_BAR;
-      // Start on the near edge and sweep a full ground loop every two bars.
-      const angle = Math.PI*bars;
-      const radius = 5+8*phraseStrength(phrase,bars);
-      headTarget.set(swayOrigin.x+radius*Math.sin(angle),headHome.y,
-        swayOrigin.z+.85*radius*(1-Math.cos(angle)));
-    } else if (inFlight && !holdPose) {
+      sway.angle = Math.PI*bars;
+      sway.archHeight = 6+6*phraseStrength(phrase,bars);
+      sway.weight = swayWeight;
+      // One lap in two bars, with one climb and dive per bar.
+      const height = headHome.y+4.5+sway.archHeight*Math.sin(sway.angle)**2;
+      headTarget.set(swayOrigin.x+swayWeight*sway.radius*Math.sin(sway.angle),
+        MathUtils.lerp(swayOrigin.y,height,swayWeight),
+        swayOrigin.z+swayWeight*sway.radius*(1-Math.cos(sway.angle)));
+    } else if (coil && !holdPose) {
       const winding = state===BOLT_STATE.SPREAD ? flight.motion.spreadWinding/100 : 1;
       const previousBeat = flightBeat;
       flightBeat = nextBeat(flightBeat,phrase.cycle,phraseBeats,dt);
@@ -314,8 +326,10 @@ export function createBoltPile(settings,standingNotes = []) {
     const lengthScale = 1+(marchScale*properties.marchBoneLength/100-1)*weights.y
       +(FLIGHT_SCALE-1)*weights.z+(2*FLIGHT_SCALE-1)*weights.w;
     const heightRatio = MathUtils.lerp(1,properties.marchHeight/100,weights.y);
-    noodle.step(dt,headTarget,lengthScale,radiusScale,gravity,inFlight ? flight : undefined,{
-      heightRatio, groundWidth:1+weights.y, holdPose,
+    // The closing chord draws the assigned surface points into a short stretch
+    // of noodle. Each bolt still gathers by its own tip as the lift releases.
+    noodle.step(dt,headTarget,lengthScale,radiusScale,gravity,coil ? flight : undefined,{
+      heightRatio, groundWidth:1+weights.y, holdPose, gather:finalPile, sway:state===BOLT_STATE.SWAY ? sway : undefined,
     });
   }
 
@@ -334,14 +348,14 @@ export function createBoltPile(settings,standingNotes = []) {
         const {body,batch,mass,place} = bolts[i];
         const tip = body.getWorldPoint(batch.model.localForcePoint);
         const raised = MathUtils.smoothstep(tip.y-FLOOR,batch.model.radius+.05,batch.model.high-batch.model.low);
-        const force = weights.x*mass*gravity*raised;
+        const force = weights.x*mass*gravity*raised*landingPull;
         if (force>0) body.applyForce({x:.6*force*Math.cos(place.heading),y:-.4*force,z:.6*force*Math.sin(place.heading)},tip,true);
       }
     }
-    const lift = 1-weights.x-weights.z-weights.w;
+    const lift = 1-weights.x-weights.z-weights.w-swayWeight;
     const liftFraction = properties.standingLift/100;
     if (lift <= 0 || liftFraction === 0 || gravity === 0) return;
-    const standing = Math.max(0,lift-weights.y-swayWeight);
+    const standing = Math.max(0,lift-weights.y);
     standingCycle = scoreClockRunning ? cycle : standingCycle+dt*SCORE_CPS;
     for (let i=0; i<emitted; i++) {
       const bolt = bolts[i];
@@ -360,15 +374,26 @@ export function createBoltPile(settings,standingNotes = []) {
   });
 
   const groupCenter = new Vector3();
+  let closingRadius = 0;
   physics.onBeforeStep(dt => {
     // Compose the camera from the unrotated spine first. Its lens is the pivot
     // and its viewing direction is the axis for both the wireframe and springs.
-    if (weights.y>0) {
+    const followPile = weights.y + finalPile;
+    if (followPile>0) {
       groupCenter.set(0,0,0);
       for (let i=0;i<emitted;i++) groupCenter.add(bolts[i].body.getPosition());
       groupCenter.divideScalar(emitted);
     }
-    shot.step(dt,groupCenter,weights.y,swayWeight,weights.z,weights.w,(flight.motion.spreadSize-1)*weights.w);
+    if (phrase.finalPile && state===BOLT_STATE.DROP && weights.x>.5) {
+      // Keep the widest measured extent through the release so the closing
+      // camera holds its distance as individual bolts roll to rest.
+      for (let i=0;i<emitted;i++) {
+        const bolt = bolts[i];
+        closingRadius = Math.max(closingRadius,groupCenter.distanceTo(bolt.body.getPosition())+bolt.bounds);
+      }
+    } else closingRadius = 0;
+    const frameRadius = Math.max(PILE_RADIUS+2,closingRadius)*SCENE_SCALE;
+    shot.step(dt,groupCenter,followPile,swayWeight,weights.z,weights.w,(flight.motion.spreadSize-1)*weights.w,finalPile,frameRadius);
     if (!chainStarted) return;
     orbitEye.copy(shot.position).divideScalar(SCENE_SCALE);
     orbitAxis.subVectors(shot.target,shot.position).normalize();
@@ -382,12 +407,12 @@ export function createBoltPile(settings,standingNotes = []) {
 
   const noodleForce = new Vector3(), lever = new Vector3(), relativeVelocity = new Vector3();
   physics.onBeforeStep(dt => {
-    const pull = properties.noodlePull;
+    const pull = properties.noodlePull*landingPull;
     if (pull === 0) return;
     // Bring the stronger pull in with the lift so the initial heap can open up.
     const gathering = 1-weights.x;
-    const tow = weights.y+swayWeight;
-    const air = weights.z+weights.w;
+    const tow = weights.y + finalPile*weights.x;
+    const air = Math.min(1,weights.z+weights.w+swayWeight);
     // Reserve the standing lift. Ground attraction can use the remaining weight
     // to follow a raised or lowered face without lifting a resting bolt free.
     const verticalBudget = gravity*(1-gathering*properties.standingLift/100);
@@ -479,18 +504,22 @@ export function createBoltPile(settings,standingNotes = []) {
     configureMotion(next) { flight.motion = next; },
     configure(next) {
       study.configureMotion(next.motion);
+      shot.setDamping(next.cameraDamping);
       configurePhysics(next.physics);
       ink.configure(next);
       noodle.mesh.visible = next.visibility.noodle;
       const {wireframe,opacity} = next.materials.body;
       for (const {strokes} of batches) strokes.visible = !wireframe && opacity > 0;
     },
-    resize(width,height) { ink.resize(width,height); },
+    resize(width,height) {
+      ink.resize(width,height);
+      shot.setAspect(width/height);
+    },
     selectCue(cue) {
       manualCue = cue;
       scoreCue = cueAt(cycle);
       finished = false;
-      enter(cue.state);
+      enter(cue.state,phrase!==cue);
     },
     get activeCue() {
       const cue = manualCue ?? scoreCue;
@@ -508,7 +537,7 @@ export function createBoltPile(settings,standingNotes = []) {
       const beat = (cycle-cue.cycle)*BEATS_PER_BAR;
       if (state===BOLT_STATE.MARCHING) marchBeat = beat;
       if (state===BOLT_STATE.SWAY) swayBeat = beat;
-      if (airborne(state)) {
+      if (usesCoilGuide(state)) {
         const winding = state===BOLT_STATE.SPREAD ? flight.motion.spreadWinding/100 : 1;
         flight.phase += (beat-flightBeat)/BEATS_PER_BAR*2*Math.PI*flight.motion.coilRate*winding;
         flightBeat = beat;

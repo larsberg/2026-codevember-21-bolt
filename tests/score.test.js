@@ -3,6 +3,8 @@ import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { setImmediate } from 'node:timers/promises';
 import { standingPulse } from '../src/bolt-choreography.js';
+import { orchestrateChorus } from '../src/arrangements.js';
+import { syllableAt } from '../src/chorus-underlay.js';
 import { createScore } from '../src/score.js';
 import { cueAt, MARCH_START, phraseStrength, SCORE_CPS } from '../src/score-cues.js';
 import { defaultSetup } from '../src/settings.js';
@@ -61,7 +63,7 @@ test('the complete Strudel chorus plays once, keeps time through a pause and rew
     resetGlobalEffects() { roomResets++; },
   };
   const score = createScore(async () => api, async () => source);
-  const { audio } = defaultSetup();
+  const audio = {...defaultSetup().audio, arrangement:'Original'};
   const advance = (seconds) => {
     for (let i = 0; i < Math.ceil(seconds * 10); i++) {
       if (context.state === 'running') context.currentTime += .1;
@@ -163,13 +165,21 @@ test('the complete Strudel chorus plays once, keeps time through a pause and rew
     const beforeJump = music.length;
     advance(1);
     assert.equal(music.length,beforeJump);
-    score.configure(audio,true);
+    score.configure({...audio,arrangement:'Chamber Chorus'},true);
     score.tick();
     await setImmediate();
+    assert.ok(music.slice(beforeJump).some(h=>h.value.s==='sawtooth' && h.value.note==='c#5' && h.value.vowel==='o'));
     assert.ok(music.slice(beforeJump).some(hap=>+hap.whole.begin===0 && hap.value.note==='c#5'));
     advance(1);
     assert.ok(score.cycle>28 && score.cycle<29);
 
+    const switchAt = score.cycle;
+    const noteCount = music.length;
+    score.configure({...audio,arrangement:'Original'},true);
+    assert.equal(score.cycle,switchAt);
+    advance(2);
+    assert.ok(music.slice(noteCount).some(h => h.value.s==='triangle' && h.value.vib));
+    assert.equal(roomResets,2);
     const beforeMute = score.cycle;
     score.configure({...audio,volume:0},true);
     score.tick(2);
@@ -192,4 +202,32 @@ test('the complete Strudel chorus plays once, keeps time through a pause and rew
   } finally {
     score.dispose();
   }
+});
+
+test('native chorus layers follow the syllables, rests, ties, and the final release', async () => {
+  await strudel.evalScope({mini:strudel.mini,note:strudel.note,stack:strudel.stack,slowcat:strudel.slowcat});
+  const reader = strudel.repl({getTime:()=>0,transpiler:strudel.transpiler,defaultOutput() {}});
+  const original = await reader.evaluate(source,false);
+  const chamber = orchestrateChorus(original,strudel,syllableAt);
+  const onsets = (p,end=51) => p.queryArc(0,end).filter(h=>h.hasOnset());
+  const haps = onsets(chamber);
+  const vowels = haps.filter(h=>h.value.vowel);
+  const starts = new Set(vowels.map(h=>h.whole.begin+' '+h.value.note));
+  for (const h of onsets(original).filter(h=>h.value.vib)) {
+    assert.ok(starts.has(h.whole.begin+' '+h.value.note));
+  }
+  assert.equal(vowels[0].value.syllable,'va');
+  assert.ok(vowels.some(h=>h.value.syllable==='dei' && h.value.vowel==='i'));
+  assert.ok(haps.every(h=>['sawtooth','triangle','square','sine','pink'].includes(h.value.s)));
+  assert.ok(!haps.some(h=>Math.floor(+h.whole.begin)===10));
+  const breath = haps.filter(h=>h.value.s==='pink' && !h.value.syllable);
+  assert.equal(breath.length,1);
+  assert.ok(Math.abs(+breath[0].whole.begin-(11+2/3))<1e-9);
+  const held = vowels.filter(h=>+h.whole.begin===48);
+  assert.equal(held.length,4);
+  assert.ok(held.every(h=>h.value.vowel==='u' && +h.endClipped===49.25));
+  const metal = haps.filter(h=>h.value.fmh===2.73 || h.value.fmh?.[0]===2.73);
+  assert.equal(metal.length,1);
+  assert.equal(+metal[0].whole.begin,49.25);
+  assert.equal(chamber.queryArc(51,52).length,0);
 });

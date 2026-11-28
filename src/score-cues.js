@@ -28,8 +28,8 @@ export const SCORE_CUES = [
   // Chromatic ascent in bar 40, then the two swells on “al patire virtù”.
   { cycle:39, state:BOLT_STATE.ROLLERCOASTER,
     dynamics:[[0,.3],[1,.60],[2,.52],[3,.83],[4,.66],[5,1.25],[6,.60],[7,1.10],[8,.28]] },
-  { cycle:47, state:BOLT_STATE.STANDING },
-  { cycle:49.25, state:BOLT_STATE.DROP, recline:true }, // The tied vocal tonic releases.
+  { cycle:47, state:BOLT_STATE.STANDING, finalPile:true },
+  { cycle:49.25, state:BOLT_STATE.DROP, recline:true, finalPile:true }, // The tied vocal tonic releases.
 ];
 
 export function cueAt(cycle) {

@@ -4,10 +4,11 @@ export const MIN_CAMERA_DISTANCE = 1;
 export const DEFAULT_FOLLOW_SMOOTHING = 0.45;
 export function configureOrbitInputs(controls) {
   controls.minDistance = MIN_CAMERA_DISTANCE;
+  controls.enableZoom = false;
   controls.enablePan = false;
   controls.zoomToCursor = false;
-  controls.mouseButtons = { LEFT: MOUSE.ROTATE, MIDDLE: MOUSE.DOLLY, RIGHT: null };
-  controls.touches = { ONE: TOUCH.ROTATE, TWO: TOUCH.DOLLY_ROTATE };
+  controls.mouseButtons = { LEFT: MOUSE.ROTATE, MIDDLE: null, RIGHT: null };
+  controls.touches = { ONE: TOUCH.ROTATE, TWO: null };
   controls.stopListenToKeyEvents();
 }
 

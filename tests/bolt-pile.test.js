@@ -338,7 +338,7 @@ test('cue buttons tween the live pile at the current bar, including during the r
   } finally { pile.dispose(); }
 });
 
-test('Sway pulls the hidden noodle and bolt group around a two-bar ground loop', async () => {
+test('Sway carries two airborne arches down the chain on each circular lap', async () => {
   await initPhysics();
   const settings = defaultSetup();
   settings.physics.swayGravity = 8;
@@ -346,8 +346,8 @@ test('Sway pulls the hidden noodle and bolt group around a two-bar ground loop',
   try {
     for (let i=0;i<openingTicks;i++) pile.step(1/120,0,false);
     const pos = pile.root.getObjectByName('Noodle').geometry.attributes.position;
-    const head = () => new Vector3().fromBufferAttribute(pos,22*7)
-      .lerp(new Vector3().fromBufferAttribute(pos,22*7+3),.5);
+    const ring = index => new Vector3().fromBufferAttribute(pos,index*7)
+      .lerp(new Vector3().fromBufferAttribute(pos,index*7+3),.5);
     const group = () => {
       const center = new Vector3(), point = new Vector3(), matrix = new Matrix4();
       for (const batch of cast(pile)) for (let i=0;i<batch.count;i++) {
@@ -356,11 +356,14 @@ test('Sway pulls the hidden noodle and bolt group around a two-bar ground loop',
       }
       return center.divideScalar(BOLT_COUNT);
     };
-    const points = [], centers = [];
+    const points = [], tails = [], centers = [];
+    const boltHeights = [];
     for (let i=0;i<=1064;i++) {
       pile.step(PHYSICS_STEP,21+i*PHYSICS_STEP*SCORE_CPS,true);
+      if (i>=532 && i%33===0) boltHeights.push(pile.state.meanHeight);
       if (i%133===0) {
-        points.push(head());
+        points.push(ring(22));
+        tails.push(ring(0));
         centers.push(group());
       }
     }
@@ -376,7 +379,18 @@ test('Sway pulls the hidden noodle and bolt group around a two-bar ground loop',
       const next = loop[(i+1)%loop.length];
       return sum + p.x*next.z - p.z*next.x;
     },0)/2;
-    assert.ok(area>25,'the bolt centroid sweeps a broad arc in the ground plane');
+    assert.ok(area>25,'the bolts travel around the circle');
+    for (const trough of [4,6]) {
+      const peak = trough+1;
+      assert.ok(points[peak].y-points[trough].y>5 && points[peak].y-points[peak+1].y>5);
+      assert.ok(tails[trough].y-points[trough].y>3 && points[peak].y-tails[peak].y>3,
+        'the head and tail crest at different points around the lap');
+    }
+    assert.ok(Math.min(...boltHeights)>3 && Math.max(...boltHeights)-Math.min(...boltHeights)>3);
+    assert.ok(pile.state.meanTipDistance<1,'light ends follow their airborne surface points');
+    pile.selectCue(SCORE_CUES.find(cue=>cue.state===BOLT_STATE.STANDING));
+    for (let i=0;i<600;i++) pile.step(PHYSICS_STEP,25,false);
+    assert.ok(ring(22).y<FLOOR+1.5 && pile.state.meanHeight<3,'the chain and bolts can land again');
   } finally { pile.dispose(); }
 });
 
@@ -520,15 +534,16 @@ test('Rollercoaster lifts the chain and bolts, carries the physical camera, and 
     const pos = pile.root.getObjectByName('Noodle').geometry.attributes.position;
     const ring = i => new Vector3().fromBufferAttribute(pos,i*7)
       .lerp(new Vector3().fromBufferAttribute(pos,i*7+3),.5).multiplyScalar(SCENE_SCALE);
-    const previousEye = pile.shot.position.clone(), previousAim = pile.shot.target.clone();
+    pile.configure({...setup,cameraDamping:{position:0,aim:1}});
+    const previousAim = pile.shot.target.clone();
     pile.step(PHYSICS_STEP,FLIGHT_START+1.5+PHYSICS_STEP*SCORE_CPS,true);
-    const follow = 1-2**(-PHYSICS_STEP/.35);
+    const follow = 1-2**(-PHYSICS_STEP);
     const raisedMount = ring(18);
     raisedMount.y += 3;
-    assert.ok(pile.shot.position.distanceTo(previousEye.lerp(raisedMount,follow))<1e-5,
-      'the lens follows three units above collider five with damping');
+    assert.ok(pile.shot.position.distanceTo(raisedMount)<1e-5,
+      'zero position damping immediately tracks the raised mount');
     assert.ok(pile.shot.target.distanceTo(previousAim.lerp(ring(20),follow))<1e-5,
-      'the aim follows collider three with the same damping');
+      'aim follows collider three with its own live damping setting');
     const heights = Array.from({length:23},(_,i)=>(pos.getY(i*7)+pos.getY(i*7+3))/2);
     assert.ok(Math.max(...heights)-Math.min(...heights)>5);
     assert.ok(pile.shot.position.distanceTo(home)>2);
@@ -724,5 +739,44 @@ test('physics controls update released bolts and apply to later releases', async
     const [firstPull,lastPull] = oppositeEnds.map(body=>pulls.find(p=>p.body===body).value);
     assert.ok(firstPull.clone().normalize().distanceTo(lastPull.clone().normalize())>.1,
       'bolts at the same horizontal position pull toward different targets');
+  } finally { pile.dispose(); }
+});
+
+test('the closing cadence gathers a grounded pile and frames it on a portrait canvas', async () => {
+  await initPhysics();
+  const setup = defaultSetup();
+  setup.camera.offsetZ = -10;
+  const pile = createBoltPile(setup);
+  const camera = new PerspectiveCamera(VERTICAL_FOV,9/16,.1,900);
+  try {
+    pile.resize(540,960);
+    playThrough(pile,4);
+    pile.seek(45);
+    for (let i=1;i<=Math.ceil(6/SCORE_CPS/PHYSICS_STEP);i++) {
+      pile.step(PHYSICS_STEP,Math.min(CHORUS_BARS,45+i*SCORE_CPS*PHYSICS_STEP),true);
+    }
+    assert.ok(pile.finished);
+    assert.ok(pile.state.meanHeight<2.3);
+    camera.position.copy(pile.shot.position);
+    camera.lookAt(pile.shot.target);
+    camera.updateMatrixWorld();
+    const matrix = new Matrix4(), corner = new Vector3(), centers = [];
+    for (const batch of cast(pile)) {
+      batch.geometry.computeBoundingBox();
+      const {min,max} = batch.geometry.boundingBox;
+      for (let i=0;i<batch.count;i++) {
+        batch.getMatrixAt(i,matrix);
+        centers.push(new Vector3().setFromMatrixPosition(matrix));
+        for (const x of [min.x,max.x]) for (const y of [min.y,max.y]) for (const z of [min.z,max.z]) {
+          corner.set(x,y,z).applyMatrix4(matrix).multiplyScalar(SCENE_SCALE).project(camera);
+          assert.ok(Math.max(Math.abs(corner.x),Math.abs(corner.y),Math.abs(corner.z))<1,
+            batch.name+' is fully in the closing frame');
+        }
+      }
+    }
+    const center = centers.reduce((sum,p)=>sum.add(p),new Vector3()).divideScalar(centers.length);
+    assert.equal(centers.length,BOLT_COUNT);
+    const inHeap = centers.filter(p=>Math.hypot(p.x-center.x,p.z-center.z)<6);
+    assert.ok(inHeap.length>=.95*BOLT_COUNT,'the bolts gather into a compact heap');
   } finally { pile.dispose(); }
 });

@@ -176,4 +176,5 @@ const lastBars = [
 ]
 const orchestra = slowcat(...intro,...accompaniment,...interlude,...answers,...lastBars)
 const choir = slowcat(...restBars(intro.length),...singing)
-stack(orchestra,choir).room(.14).roomsize(1.6).filterWhen(t => t < 51)
+const original = stack(orchestra,choir).room(.14).roomsize(1.6).filterWhen(t => t < 51)
+original

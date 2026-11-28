@@ -21,6 +21,9 @@ importers:
         specifier: 0.185.1
         version: 0.185.1
     devDependencies:
+      node-web-audio-api:
+        specifier: 2.3.0
+        version: 2.3.0
       vite:
         specifier: 8.1.3
         version: 8.1.3
@@ -296,6 +299,9 @@ packages:
     resolution: {integrity: sha512-cvju1RYCTeChr+CUc2Sh+EsFaypP+6SSlNNSuf4Y3+e4nUFu1O25xQLZTBVUqp1+Wn4Xa2fA4cxrtLzLoWOk4A==}
     engines: {node: '>=22'}
 
+  caller@1.1.0:
+    resolution: {integrity: sha512-n+21IZC3j06YpCWaxmUy5AnVqhmCIM2bQtqQyy00HJlmStRt6kwDX5F9Z97pqwAB+G/tgSz6q/kUBbNyQzIubw==}
+
   chord-voicings@0.0.1:
     resolution: {integrity: sha512-SutgB/4ynkkuiK6qdQ/k3QvCFcH0Vj8Ch4t6LbRyRQbVzP/TOztiCk3kvXd516UZ6fqk7ijDRELEFcKN+6V8sA==}
 
@@ -434,6 +440,10 @@ packages:
     resolution: {integrity: sha512-k1oiVNN4hDK8NcNERSZLQiMfRzEGtfnvZvdBvey3SQbgn8Dcrk0h1I6vpxApjb10PFUflZrgJ2WEZyJQ+5v7YQ==}
     engines: {node: ^18.0.0 || >=20.0.0}
 
+  node-web-audio-api@2.3.0:
+    resolution: {integrity: sha512-pMt4Lozrg2jSiAdWpttAIFey2SH0W+dFr2o8yWWF2FjUbpc1NLyyax2W815re6vL/rfbDc9J1Y4XiLEr7144LQ==}
+    engines: {node: '>= 22'}
+
   picocolors@1.1.1:
     resolution: {integrity: sha512-xceH2snhtb5M9liqDsmEw56le376mTZkEX/jEb/RxNFyegNul7eNslCXP9FDj/Lcu0X8KEyMceP2ntpaHrDEVA==}
 
@@ -517,6 +527,10 @@ packages:
         optional: true
       yaml:
         optional: true
+
+  webidl-conversions@8.0.1:
+    resolution: {integrity: sha512-BMhLD/Sw+GbJC21C/UgyaZX41nPt8bUTg+jWyDeg7e7YN4xOM05YPSIXceACnXVtqyEw/LMClUQMtMZ+PGGpqQ==}
+    engines: {node: '>=20'}
 
   webmidi@3.3.1:
     resolution: {integrity: sha512-nbJPD3mtV4FbuaOsvgmyInBAnkU3yA0HDzidKtFRK4gweGfodoGEFo6Egddgxzlrk+pk887mwgkxGafrsujfLA==}
@@ -858,6 +872,8 @@ snapshots:
 
   box3d-wasm@0.2.0: {}
 
+  caller@1.1.0: {}
+
   chord-voicings@0.0.1:
     dependencies:
       '@tonaljs/tonal': 4.10.0
@@ -956,6 +972,11 @@ snapshots:
 
   nanostores@0.11.4: {}
 
+  node-web-audio-api@2.3.0:
+    dependencies:
+      caller: 1.1.0
+      webidl-conversions: 8.0.1
+
   picocolors@1.1.1: {}
 
   picomatch@4.0.7: {}
@@ -1018,6 +1039,8 @@ snapshots:
       tinyglobby: 0.2.17
     optionalDependencies:
       fsevents: 2.3.3
+
+  webidl-conversions@8.0.1: {}
 
   webmidi@3.3.1:
     dependencies:

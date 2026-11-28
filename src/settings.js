@@ -1,3 +1,4 @@
+import { arrangements, chamberChorus } from './arrangements.js';
 import { applyStudioPalette } from './studio-palettes.js';
 import { defaultLighting, validateLighting } from './lighting-settings.js';
 import { defaultMaterials, validateMaterials } from './material-settings.js';
@@ -54,8 +55,13 @@ export const fields = {
   focus: { enabled: ['Tilt blur', false], tilt: ['Sharp band angle °', 0, -85, 85, 1], band: ['Sharp band half-width', .18, .02, .5, .01], strength: ['Blur amount', 1.5, 0, 8, .1], offset: ['Band vertical offset', 0, -.5, .5, .01] },
   audio: {
     enabled: ['Sound', true], volume: ['Master volume', .3, 0, 1, .01],
+    arrangement: ['Arrangement', chamberChorus, arrangements],
   },
   visibility: { fps: ['Show frame-rate meter', false], noodle: ['Show noodle wireframe', false] },
+  cameraDamping: {
+    position: ['Position damping (seconds)', .35, 0, 3, .01],
+    aim: ['Aim damping (seconds)', .35, 0, 3, .01],
+  },
   camera: {
     yaw: ['Yaw', DEFAULT_CAMERA.yaw, -360, 360, .1], elevation: ['Elevation', DEFAULT_CAMERA.elevation, -85, 85, .1],
     distance: ['Distance', DEFAULT_CAMERA.distance, .1, 10000, 'any'],
@@ -97,6 +103,9 @@ export function validateSetup(value) {
       const color = value[group]?.background;
       if (typeof color === 'string') value[group] = { backgroundStart: color, ...value[group] };
     }
+  }
+  if (['Willow Harp','Processional Brass','Singing Iron'].includes(value.audio?.arrangement)) {
+    value = {...value, audio:{...value.audio, arrangement:chamberChorus}};
   }
   const savedPhysics = value.physics;
   if (savedPhysics?.gravity !== undefined) result.physics.marchGravity = savedPhysics.gravity;

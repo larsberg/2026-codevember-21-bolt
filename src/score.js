@@ -1,3 +1,5 @@
+import { chamberChorus, orchestrateChorus } from './arrangements.js';
+import { syllableAt } from './chorus-underlay.js';
 import { resumeAudioContext } from './audio-autoplay.js';
 import { CHORUS_BARS as chorusBars, SCORE_CPS } from './score-cues.js';
 
@@ -7,7 +9,7 @@ export function createScore(load = () => import('@strudel/web'), readChorus = lo
   let wanted = false, silentPlayback = false, ready = false, disposed = false;
   let finished = false, musicNotes = 0;
   let tempo = 1, baseCps;
-  let chorus, patternReady;
+  let chorus, performancePattern, patternReady;
   let offset = 0, seekRevision = 0;
 
   function unlock() {
@@ -29,6 +31,10 @@ export function createScore(load = () => import('@strudel/web'), readChorus = lo
       const reader = api.repl({getTime:()=>0, transpiler:api.transpiler, defaultOutput() {}});
       chorus = await reader.evaluate(source,false);
       if (!chorus) throw reader.state.evalError ?? new Error('Could not read the chorus.');
+      const chamber = orchestrateChorus(chorus,api,syllableAt);
+      performancePattern = new api.Pattern(state => (
+        audio?.arrangement===chamberChorus ? chamber : chorus
+      ).query(state));
       baseCps = reader.scheduler.cps;
       const notes = new Map();
       for (const hap of chorus.queryArc(0,chorusBars)) {
@@ -60,12 +66,12 @@ export function createScore(load = () => import('@strudel/web'), readChorus = lo
       audioContext: context,
       transpiler: api.transpiler,
       defaultOutput(hap, deadline, duration, cps, time) {
-        const mixed = hap.withValue(value => ({ ...value, gain: value.gain * audio.volume }));
+        const mixed = hap.withValue(v => ({...v, gain:v.gain*audio.volume}));
         musicNotes++;
         return api.webaudioOutput(mixed, deadline, duration, cps, time);
       },
     });
-    await repl.setPattern(chorus,false);
+    await repl.setPattern(performancePattern,false);
     if (disposed) return;
     repl.setCps(baseCps * tempo);
     ready = true;
@@ -90,7 +96,7 @@ export function createScore(load = () => import('@strudel/web'), readChorus = lo
   async function startAtOffset(revision) {
     // Shift the evaluated score through Strudel's Pattern API. Its scheduler
     // starts at zero and the transport reports the original score position.
-    await repl.setPattern(offset > 0 ? chorus.early(offset) : chorus,false);
+    await repl.setPattern(offset > 0 ? performancePattern.early(offset) : performancePattern,false);
     if (revision !== seekRevision || !running() || finished) return;
     await repl.start();
     if (revision !== seekRevision) repl.stop();
