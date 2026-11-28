@@ -4,15 +4,42 @@ import { defaultMaterials, validateMaterials } from './material-settings.js';
 import { defaultPaletteLibrary, validatePaletteLibrary, libraryPalettes } from './palette-library.js';
 export const DEFAULT_CAMERA = { yaw: 23, elevation: 24, distance: 13.8, minDistance: .75, maxDistance: 600, offsetX: 0, offsetY: 0, offsetZ: 0 };
 const backgroundFields = (start, stop) => ({
-  backgroundStart: ['Gradient start (center)', start],
-  backgroundStop: ['Gradient stop (edge)', stop],
+  backgroundStart: ['Paper color', start],
+  backgroundStop: ['Paper tint', stop],
 });
-const waveforms = ['sine', 'triangle', 'sawtooth', 'square'];
 
 export const fields = {
   generation: { seed: ['Seed', 21, 0, 0xffffffff, 1] },
   motion: {
     playing: ['Playing', true], speed: ['Motion speed (×)', 1, .25, 3, .05],
+    transitionSeconds: ['State transition (seconds)', 1, .1, 5, .1],
+    coilTurns: ['Turns at full coil', 2.4, 0, 3, .05],
+    coilRadius: ['Coil width (%)', 92, 0, 96, 1],
+    coilRate: ['Winding speed (turns per bar)', .6, -1.5, 1.5, .05],
+    spreadSize: ['Spread size', 6, 1, 10, .1],
+    spreadWinding: ['Spread opening winding (% of Rollercoaster)', 30, 0, 100, 1],
+    flightHeight: ['Flight height', 15, 0, 32, .5],
+  },
+  physics: {
+    dropGravity: ['Drop gravity', 32, 0, 80, .1],
+    gravity: ['Standing gravity', 10, 0, 40, .1],
+    marchGravity: ['Marching gravity', 10, 0, 40, .1],
+    flightGravity: ['Rollercoaster gravity', 1.2, 0, 40, .1],
+    spreadGravity: ['Spread gravity', 1.2, 0, 40, .1],
+    boltFriction: ['Bolt friction', .68, 0, 2, .01],
+    groundFriction: ['Ground friction', .68, 0, 2, .01],
+    groundSize: ['Minimum ground width', 200, 8, 2000, 'any'],
+    linearDamping: ['Linear damping', .38, 0, 8, .01],
+    angularDamping: ['Angular damping', .78, 0, 12, .01],
+    restitution: ['Bounce', .12, 0, 1, .01],
+    standingLift: ['Standing lift (% of weight)', 94, 0, 99, 1],
+    noodlePull: ['Noodle pull (×)', 1, 0, 3, .05],
+    flightStiffness: ['Flight point stiffness', 80, 0, 240, 1],
+    flightDamping: ['Flight point damping ratio', .8, 0, 2, .05],
+    marchStride: ['March stride', .6, 0, 1.2, .05],
+    marchSway: ['March sway', 4.5, 0, 8, .1],
+    marchHeight: ['March bone height (%)', 45, 10, 100, 1],
+    marchBoneLength: ['March bone length (%)', 33, 10, 100, 1],
   },
   drafting: { darkMode: ['Dark Mode', false] },
   darkPalette: backgroundFields('#252d3a', '#141920'),
@@ -21,19 +48,6 @@ export const fields = {
   focus: { enabled: ['Tilt blur', false], tilt: ['Sharp band angle °', 0, -85, 85, 1], band: ['Sharp band half-width', .18, .02, .5, .01], strength: ['Blur amount', 1.5, 0, 8, .1], offset: ['Band vertical offset', 0, -.5, .5, .01] },
   audio: {
     enabled: ['Sound', true], volume: ['Master volume', .3, 0, 1, .01],
-  },
-  bassVoice: {
-    level: ['Level', .65, 0, 3, .01],
-    note: ['Root pitch (MIDI)', 40, 16, 72, 1],
-    waveform: ['Waveform', 'sine', waveforms],
-    hold: ['Note length (s)', .14, .08, 3, .01],
-    attack: ['Attack (s)', .005, .002, .35, .001],
-    decay: ['Decay (s)', .18, .02, 1.5, .01],
-    sustain: ['Sustain', .12, 0, 1, .01],
-    release: ['Release (s)', .18, .01, 1.2, .01],
-    cutoff: ['Filter cutoff (Hz)', 2100, 40, 5000, 1],
-    resonance: ['Filter resonance', 2.6, 0, 20, .1],
-    sweep: ['Filter sweep', 1.2, 0, 5, .05],
   },
   visibility: { fps: ['Show frame-rate meter', false] },
   camera: {
@@ -77,6 +91,16 @@ export function validateSetup(value) {
       const color = value[group]?.background;
       if (typeof color === 'string') value[group] = { backgroundStart: color, ...value[group] };
     }
+  }
+  const savedPhysics = value.physics;
+  if (savedPhysics?.gravity !== undefined) result.physics.marchGravity = savedPhysics.gravity;
+  if (savedPhysics?.flightGravity !== undefined) result.physics.spreadGravity = savedPhysics.flightGravity;
+  if (savedPhysics?.friction !== undefined) {
+    value = { ...value, physics: {
+      ...savedPhysics,
+      boltFriction: savedPhysics.boltFriction ?? savedPhysics.friction,
+      groundFriction: savedPhysics.groundFriction ?? savedPhysics.friction,
+    }};
   }
   for (const [group, entries] of Object.entries(fields)) for (const [key, [, initial, min, max, step]] of Object.entries(entries)) {
     const x = value[group]?.[key] ?? result[group][key];

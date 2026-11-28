@@ -1,13 +1,14 @@
 import { resumeAudioContext } from './audio-autoplay.js';
+import { CHORUS_BARS as chorusBars, SCORE_CPS } from './score-cues.js';
 
-const chorusBars = 51;
 const loadChorus = async () => (await import('./va-pensiero.strudel?raw')).default;
-
 export function createScore(load = () => import('@strudel/web'), readChorus = loadChorus) {
-  let api, context, pending, activation, audio, voice, repl, starting;
-  let wanted = false, ready = false, disposed = false, hits = 0, nextStrike = 0;
+  let api, context, pending, activation, audio, repl, starting;
+  let wanted = false, silentPlayback = false, ready = false, disposed = false;
   let finished = false, musicNotes = 0;
   let tempo = 1, baseCps;
+  let chorus;
+  let offset = 0, seekRevision = 0;
 
   function unlock() {
     if (!wanted || !context || context.state === 'running' || activation) return;
@@ -26,7 +27,6 @@ export function createScore(load = () => import('@strudel/web'), readChorus = lo
     await api.initAudio({ disableWorklets: true, maxPolyphony: 40 });
     if (disposed) return;
     api.registerSynthSounds();
-    // Use the sketch's existing audio context and gesture handling for both voices and impacts.
     repl = api.webaudioRepl({
       audioContext: context,
       transpiler: api.transpiler,
@@ -37,8 +37,8 @@ export function createScore(load = () => import('@strudel/web'), readChorus = lo
       },
     });
     await api.evalScope({ mini: api.mini, note: api.note, stack: api.stack, slowcat: api.slowcat });
-    const pattern = await repl.evaluate(await readChorus(), false);
-    if (!pattern) throw repl.state.evalError ?? new Error('Could not read the chorus.');
+    chorus = await repl.evaluate(await readChorus(), false);
+    if (!chorus) throw repl.state.evalError ?? new Error('Could not read the chorus.');
     if (disposed) return;
     baseCps = repl.scheduler.cps;
     repl.setCps(baseCps * tempo);
@@ -48,51 +48,56 @@ export function createScore(load = () => import('@strudel/web'), readChorus = lo
   }
 
   const running = () => !!(wanted && ready && context?.state === 'running');
-  const position = () => finished ? chorusBars : Math.min(chorusBars, Math.max(0, repl?.scheduler.now() || 0));
-  const chord = [0, 7, 12, 15, 19, 24, 27];
+  const position = () => finished ? chorusBars : Math.min(chorusBars, offset + Math.max(0, repl?.scheduler.now() || 0));
+
+  function seek(cycle) {
+    if (!Number.isFinite(cycle)) return;
+    offset = Math.max(0,Math.min(chorusBars,cycle));
+    finished = offset === chorusBars;
+    seekRevision++;
+    if (ready) {
+      repl.stop();
+      api.resetGlobalEffects();
+    }
+  }
+
+  async function startAtOffset(revision) {
+    // Shift the evaluated score through Strudel's Pattern API. Its scheduler
+    // starts at zero and the transport reports the original score position.
+    await repl.setPattern(offset > 0 ? chorus.early(offset) : chorus,false);
+    if (revision !== seekRevision || !running() || finished) return;
+    await repl.start();
+    if (revision !== seekRevision) repl.stop();
+  }
 
   return {
     // The native Strudel scheduler runs on the audio clock, independently of physics or rendering.
-    tick() {
+    tick(dt = 0) {
+      if (silentPlayback && !finished) {
+        offset = Math.min(chorusBars,offset + dt*SCORE_CPS*tempo);
+        finished = offset === chorusBars;
+        return finished;
+      }
       if (!running() || finished) return false;
       if (!repl.scheduler.started && !starting) {
-        starting = repl.start().catch(console.warn).finally(() => { starting = undefined; });
-      } else if (repl.scheduler.started && repl.scheduler.now() >= chorusBars) {
+        starting = startAtOffset(seekRevision).catch(console.warn).finally(() => { starting = undefined; });
+      } else if (repl.scheduler.started && position() >= chorusBars) {
         finished = true;
         repl.stop();
         return true;
       }
       return false;
     },
-    strike({ speed, point, pair }) {
-      if (!running() || !voice.level || context.currentTime < nextStrike) return;
-      const when = context.currentTime + .012;
-      const strength = Math.min(1, speed / 4.8);
-      const note = voice.note + chord[pair % chord.length];
-      const level = audio.volume * voice.level * strength;
-      nextStrike = when + .075;
-      hits++;
-      void api.superdough({
-        s: voice.waveform, note, gain: level, pan: Math.max(.1, Math.min(.9, .5 + point.x * .12)),
-        attack: voice.attack, decay: voice.decay, sustain: voice.sustain, release: voice.release,
-        cutoff: voice.cutoff * (.5 + strength), resonance: voice.resonance,
-        lpenv: voice.sweep, lpattack: .004, lpdecay: .13, lpsustain: .15,
-        fmi: 1.3 + strength * 2.2, fmh: 2.76, fmattack: .003, fmdecay: .11, fmsustain: .06,
-        room: .18, roomsize: 1.1, roomlp: 1900, orbit: 2,
-      }, when, voice.hold).catch(console.warn);
-    },
     reset() {
-      nextStrike = 0;
-      finished = false;
       musicNotes = 0;
-      if (ready) {
-        repl.stop();
-        api.resetGlobalEffects();
-      }
+      seek(0);
     },
-    configure(value, tone, playing, speed = 1) {
+    seek,
+    configure(value, playing, speed = 1) {
+      const nextSilent = !disposed && playing && value.enabled && value.volume === 0;
+      if (nextSilent && !silentPlayback && (repl?.scheduler.started || starting)) seek(position());
+      silentPlayback = nextSilent;
       audio = value;
-      voice = tone;
       tempo = speed;
       if (ready) repl.setCps(baseCps * tempo);
       wanted = !disposed && playing && value.enabled && value.volume > 0;
@@ -102,20 +107,22 @@ export function createScore(load = () => import('@strudel/web'), readChorus = lo
       } else {
         activation?.cancel();
         activation = undefined;
-        if (context?.state === 'running') void context.suspend().catch(console.warn);
+        if (context?.state === 'running') void context.suspend().then(unlock).catch(console.warn);
       }
     },
     get finished() { return finished; },
     get cycle() { return position(); },
     get audible() { return running() && repl.scheduler.started && !finished; },
+    get advancing() { return silentPlayback || this.audible; },
     get state() {
       const cycle = position();
-      return { engine: 'Strudel', running: running(), notes: hits, musicNotes, finished,
+      return { engine: 'Strudel', running: running(), musicNotes, finished,
         bar: Math.min(chorusBars, Math.floor(cycle) + 1), bars: chorusBars };
     },
     dispose() {
       disposed = true;
       wanted = false;
+      seekRevision++;
       repl?.stop();
       activation?.cancel();
       if (context && context.state !== 'closed') void context.close().catch(console.warn);

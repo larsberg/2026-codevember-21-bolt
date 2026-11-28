@@ -33,6 +33,54 @@ body,
   touch-action: none;
   background: #000;
 }
+.score-timeline {
+  position: absolute;
+  z-index: 1;
+  bottom: max(16px, env(safe-area-inset-bottom));
+  left: 16px;
+  width: min(520px, calc(100% - 32px));
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid #b4ad9f;
+  background: #fffcf4ef;
+  color: #293538;
+  font-size: 12px;
+}
+.score-timeline button {
+  min-height: 30px;
+  padding: 4px 9px;
+  background: transparent;
+  color: inherit;
+}
+.score-timeline button[aria-current="true"] {
+  background: #dee8e6;
+  border-color: #537476;
+}
+.score-timeline input {
+  display: block;
+  accent-color: #385d64;
+}
+.score-timeline-cues {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  max-height: 72px;
+  overflow-y: auto;
+}
+.score-timeline-bar {
+  padding-top: 6px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.score-timeline[aria-busy="true"] .score-timeline-bar { opacity: .6; }
+@media (min-width: 740px) {
+  .sketch:has(.control-panel:not([hidden])) .score-timeline {
+    width: min(520px, calc(100% - 372px));
+  }
+}
 button {
   border: 1px solid #b5b5b5;
   background: #f2f2f2f0;

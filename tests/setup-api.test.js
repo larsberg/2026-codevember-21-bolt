@@ -29,7 +29,11 @@ test('the inherited setup API round-trips the studio and rejects foreign writes'
     assert.deepEqual((await request('GET')).value, defaults);
     const setup = defaultSetup();
     setup.generation.seed = 784;
-    setup.motion = { ...setup.motion, speed: 1.75, playing: false };
+    setup.motion = { ...setup.motion, speed: 1.75, playing: false, transitionSeconds:2.4 };
+    Object.assign(setup.physics,{ dropGravity:28, gravity:14, boltFriction:.37, groundFriction:1.1, groundSize:315,
+      linearDamping:1.2, angularDamping:2.3, restitution:.24, standingLift:87, noodlePull:2.25, marchStride:.75, marchSway:3, marchBoneLength:58,marchHeight:30,spreadGravity:.75 });
+    Object.assign(setup.motion,{coilTurns:2.75,coilRadius:72,coilRate:-.5,flightHeight:23,spreadSize:5,spreadWinding:25});
+    Object.assign(setup.physics,{marchGravity:15,flightGravity:.3,flightStiffness:124,flightDamping:1.2});
     setup.lighting.directional.height = 17;
     setup.lighting.spotlight.enabled = true;
     setup.lighting.fill.castShadow = true;
@@ -43,7 +47,7 @@ test('the inherited setup API round-trips the studio and rejects foreign writes'
     setup.darkPalette.backgroundStop = '#030b0a';
     setup.drafting.darkMode = true;
     setup.audio.enabled = false;
-    setup.bassVoice.note = 48;
+    setup.audio.volume = .48;
     setup.materials.body.roughness = .16;
     setup.materials.body.wireframe = true;
     setup.paletteId = 'glacier';
@@ -57,21 +61,31 @@ test('the inherited setup API round-trips the studio and rejects foreign writes'
     assert.deepEqual(saved.value, setup);
     assert.deepEqual(JSON.parse(await readFile(file, 'utf8')), setup);
     assert.equal((await request('PUT', { ...setup, motion: { speed: -1 } })).status, 400);
-    assert.equal((await request('PUT', { ...setup, bassVoice: { waveform: 'pink' } })).status, 400);
+    assert.equal((await request('PUT', { ...setup, audio: { volume: 2 } })).status, 400);
+    assert.equal((await request('PUT', { ...setup, physics: { standingLift:100 } })).status, 400);
+    assert.equal((await request('PUT', { ...setup, physics: { noodlePull:-1 } })).status, 400);
+    assert.equal((await request('PUT', { ...setup, physics: { groundSize:0 } })).status, 400);
     assert.deepEqual((await request('GET')).value, setup);
 
     assert.deepEqual(validateSetup({}), defaults);
+    const oldGravity = validateSetup({physics:{gravity:13}}).physics;
+    assert.equal(oldGravity.marchGravity,13);
+    assert.equal(oldGravity.flightGravity,1.2);
+    assert.equal(validateSetup({physics:{gravity:13,marchGravity:0}}).physics.marchGravity,0);
+    const legacyFriction = validateSetup({ version:2, physics:{friction:.42} }).physics;
+    assert.equal(legacyFriction.boltFriction,.42);
+    assert.equal(legacyFriction.groundFriction,.42);
+    assert.equal(validateSetup({ physics:{friction:.42,groundFriction:0} }).physics.groundFriction,0);
     assert.equal(validateSetup({ version: 1, materials: { body: { color: '#f8f4e9' } } }).materials.body.color, '#ffffff');
     assert.equal(validateSetup({ version: 1, materials: { body: { color: '#dd4422' } } }).materials.body.color, '#dd4422');
     assert.equal(validateSetup({ version: 2, materials: { body: { color: '#f8f4e9' } } }).materials.body.color, '#f8f4e9');
-    const early = { ...setup, version: 0, motion: { feedSpeed: 1.75, playing: false },
-      studio: { background: '#365889' }, darkPalette: { background: '#46523b' }, bassVoice: undefined };
+    const early = { ...setup, version: 0, motion: { ...setup.motion, feedSpeed: 1.75, speed:undefined },
+      studio: { background: '#365889' }, darkPalette: { background: '#46523b' }, bassVoice: { waveform: 'sine', note: 48 } };
     assert.equal((await request('PUT', early)).status, 200);
     assert.deepEqual((await request('GET')).value, {
       ...setup,
       studio: { ...defaults.studio, backgroundStart: '#365889' },
       darkPalette: { ...defaults.darkPalette, backgroundStart: '#46523b' },
-      bassVoice: defaults.bassVoice,
     });
   } finally {
     await rm(dir, { recursive: true, force: true });

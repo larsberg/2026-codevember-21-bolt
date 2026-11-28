@@ -4,7 +4,22 @@
   },
   "motion": {
     "playing": true,
-    "speed": 1
+    "speed": 1,
+    "transitionSeconds": 1
+  },
+  "physics": {
+    "dropGravity": 32,
+    "gravity": 10,
+    "boltFriction": 0.04,
+    "groundFriction": 2,
+    "groundSize": 200,
+    "linearDamping": 0.17,
+    "angularDamping": 0.25,
+    "restitution": 0.25,
+    "standingLift": 94,
+    "noodlePull": 2.55,
+    "marchStride": 1.05,
+    "marchSway": 7.3
   },
   "drafting": {
     "darkMode": false
@@ -34,20 +49,7 @@
   },
   "audio": {
     "enabled": true,
-    "volume": 0.3
-  },
-  "bassVoice": {
-    "level": 0.65,
-    "note": 40,
-    "waveform": "sine",
-    "hold": 0.14,
-    "attack": 0.005,
-    "decay": 0.18,
-    "sustain": 0.12,
-    "release": 0.18,
-    "cutoff": 2100,
-    "resonance": 2.6,
-    "sweep": 1.2
+    "volume": 0
   },
   "visibility": {
     "fps": false

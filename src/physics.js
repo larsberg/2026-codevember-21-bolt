@@ -9,9 +9,14 @@ export function initPhysics() {
   return initialization ??= Box3D().then(module => { engine = module; });
 }
 
+export function getPhysicsEngine() {
+  if (!engine) throw new Error('Initialize Box3D before creating the physics world.');
+  return engine;
+}
+
 // A managed rigid-body world; no implicit floor or scene objects.
 export function createPhysics(value) {
-  if (!engine) throw new Error('Initialize Box3D before creating the physics world.');
+  const engine = getPhysicsEngine();
   let settings = validateRigidBody(value), accumulator = 0, disposed = false;
   // Keep fast contacts firm and damped.
   const world = new engine.World({ gravity: { x: 0, y: -settings.gravity, z: 0 }, enableSleep: true, enableContinuous: true,
@@ -96,20 +101,20 @@ export function createPhysics(value) {
         entry.body.setAwake(true);
       }
     },
-    step(dt) {
+    step(dt, tick = PHYSICS_STEP, maxFrameTime = PHYSICS_STEP*6) {
       if (disposed || !Number.isFinite(dt) || dt <= 0) return false;
-      accumulator += Math.min(dt, PHYSICS_STEP * 6);
+      accumulator += Math.min(dt,maxFrameTime);
       let steps = 0;
-      while (accumulator + 1e-12 >= PHYSICS_STEP && steps < 6) {
+      while (accumulator + 1e-12 >= tick) {
         // Fast motion may request extra solver substeps for this tick.
         let substeps = 4;
         for (const listener of stepListeners) {
-          const requested = listener(PHYSICS_STEP)?.substeps;
+          const requested = listener(tick)?.substeps;
           if (Number.isInteger(requested)) substeps = Math.max(substeps, Math.min(32, requested));
         }
-        world.step(PHYSICS_STEP, substeps);
+        world.step(tick, substeps);
         sync();
-        accumulator = Math.max(0, accumulator - PHYSICS_STEP); steps++;
+        accumulator = Math.max(0, accumulator - tick); steps++;
       }
       return steps > 0;
     },

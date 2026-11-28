@@ -6,15 +6,16 @@ import { paletteWorkshopMarkup, bindPaletteWorkshop } from './palette-workshop.j
 import Stats from 'three/addons/libs/stats.module.js';
 const icon=path=>`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${path}"/></svg>`;
 const paths={pause:'M8 5v14M16 5v14',play:'m8 5 11 7-11 7Z',restart:'M3 4v6h6M3 10a8 8 0 1 1 2 8',save:'M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h12l4 4v12a2 2 0 0 1-2 2ZM7 3v6h10V3M7 21v-8h10v8',reload:'M20 7v5h-5M20 12a8 8 0 1 0-2.3 5.7M20 7v5l-5-5'};
+const copyIcon = 'M8 3h12v14h-3M4 7h13v14H4z';
 function field(group,key){const [label,initial,min,max,step]=fields[group][key],id=`${group}-${key}`,data=`data-group="${group}" data-key="${key}"`;
   if(typeof initial==='boolean')return `<label class="lighting-toggle"><input id="${id}" ${data} type="checkbox">${label}</label>`;
   if(Array.isArray(min))return `<label class="audio-field" for="${id}">${label}<select id="${id}" ${data}>${min.map(value=>`<option>${value}</option>`).join('')}</select></label>`;
   if(typeof initial==='string')return `<label class="color-label" for="${id}">${label}<output></output><input id="${id}" ${data} type="color"></label>`;
-  if(group==='camera'||key==='seed')return `<label for="${id}">${label}<input id="${id}" ${data} type="number" min="${min}" max="${max}" step="${step}"></label>`;
+  if(group==='camera'||key==='seed'||key==='groundSize')return `<label for="${id}">${label}<input id="${id}" ${data} type="number" min="${min}" max="${max}" step="${step}"></label>`;
   return `<label class="slider-label" for="${id}">${label}<output></output></label><input id="${id}" ${data} type="range" min="${min}" max="${max}" step="${step}">`;
 }
-export function createControls({settings,change,applySeed,save,reload,resetView,exportDrawing,togglePlaying,isPlaying,reset,regenerate,selectPalette,changeLibrary}) {
-  const shell=document.querySelector('.sketch'),tabs=['Bolts','Motion','Drafting','Palettes','Audio','Materials','Lighting','Camera','Info'];
+export function createControls({settings,change,applySeed,save,reload,copySettings,resetView,exportDrawing,togglePlaying,isPlaying,reset,regenerate,selectPalette,changeLibrary}) {
+  const shell=document.querySelector('.sketch'),tabs=['Bolts','Motion','Physics','Drafting','Palettes','Audio','Materials','Lighting','Camera','Info'];
   const group=(g,keys=Object.keys(fields[g]))=>keys.map(k=>field(g,k)).join('');
   const saveLabel=import.meta.env?.PROD?'Save on this device':'Save settings';
   shell.insertAdjacentHTML('beforeend',`
@@ -24,6 +25,7 @@ export function createControls({settings,change,applySeed,save,reload,resetView,
         <button class="icon-button run" aria-label="Pause" title="Pause">${icon(paths.pause)}</button>
         <button class="icon-button restart" aria-label="Reset settings" title="Reset settings">${icon(paths.restart)}</button>
         <button class="icon-button save-setup" aria-label="${saveLabel}" title="${saveLabel}">${icon(paths.save)}</button>
+        <button class="icon-button copy-setup" aria-label="Copy settings" title="Copy settings">${icon(copyIcon)}</button>
         <button class="icon-button reload-setup" aria-label="Reload saved settings" title="Reload saved settings">${icon(paths.reload)}</button>
       </div></div>
       <label class="fps-toggle"><input id="visibility-fps" data-group="visibility" data-key="fps" type="checkbox">Show frame-rate meter</label>
@@ -35,8 +37,11 @@ export function createControls({settings,change,applySeed,save,reload,resetView,
           <button data-action="export">Export PNG</button>
         </section>
         <section id="panel-motion" role="tabpanel" aria-labelledby="tab-motion" hidden>
-          ${field('motion','speed')}
+          ${group('motion',['speed','transitionSeconds'])}
+          <p class="control-heading">Flight motion</p>
+          ${group('motion',['coilTurns','coilRadius','coilRate','flightHeight','spreadSize','spreadWinding'])}
         </section>
+        <section id="panel-physics" role="tabpanel" aria-labelledby="tab-physics" hidden>${group('physics')}</section>
         <section id="panel-drafting" role="tabpanel" aria-labelledby="tab-drafting" hidden>
           ${field('drafting','darkMode')}
           <details class="material-group dark-colors" open><summary>Dark Mode colors</summary>${group('darkPalette')}</details>
@@ -45,12 +50,6 @@ export function createControls({settings,change,applySeed,save,reload,resetView,
         <section id="panel-audio" role="tabpanel" aria-labelledby="tab-audio" hidden>
           <div class="audio-toolbar"><button type="button" class="audio-start">Enable sounds</button><button type="button" class="audio-stop">Mute sounds</button></div>
           <p class="audio-status" role="status"></p>${group('audio',['volume'])}
-          <details class="material-group" open><summary>Impact tone</summary>
-            ${group('bassVoice', ['level', 'note', 'waveform'])}
-            <details class="audio-section"><summary>Envelope and filter</summary>
-              ${group('bassVoice', ['hold', 'attack', 'decay', 'sustain', 'release', 'cutoff', 'resonance', 'sweep'])}
-            </details>
-          </details>
         </section>
         <section id="panel-materials" role="tabpanel" aria-labelledby="tab-materials" hidden>${materialControlsMarkup()}</section>
         <section id="panel-lighting" role="tabpanel" aria-labelledby="tab-lighting" hidden><p class="control-heading">Studio</p>${group('studio')}${lightingControlsMarkup()}<details class="material-group"><summary>Bloom</summary>${group('bloom')}</details></section>
@@ -81,7 +80,7 @@ export function createControls({settings,change,applySeed,save,reload,resetView,
   select(query('#tab-bolts'));
   function status(message,error=false){query('.setup-status').textContent=message;query('.setup-status').dataset.error=error;}
   const action=fn=>async()=>{try{await fn();}catch(e){status(e.message,true);}};
-  for(const [selector,fn]of [['.run',togglePlaying],['.restart',reset],['.save-setup',save],['.reload-setup',reload],['.reset-camera',resetView],['[data-action="apply-seed"]',()=>applySeed(seedDraft)],['[data-action="regenerate"]',regenerate],['[data-action="export"]',exportDrawing]])query(selector)?.addEventListener('click',action(fn));
+  for(const [selector,fn]of [['.run',togglePlaying],['.restart',reset],['.save-setup',save],['.copy-setup',copySettings],['.reload-setup',reload],['.reset-camera',resetView],['[data-action="apply-seed"]',()=>applySeed(seedDraft)],['[data-action="regenerate"]',regenerate],['[data-action="export"]',exportDrawing]])query(selector)?.addEventListener('click',action(fn));
   function syncInput(input){
     const { group, key } = input.dataset;
     const value = (group === 'generation' && seedDraft ? seedDraft : current[group])[key];
@@ -95,7 +94,8 @@ export function createControls({settings,change,applySeed,save,reload,resetView,
     if(out)out.textContent=typeof value==='number'?Number(value.toFixed(3)):value;
   }
   for(const input of shell.querySelectorAll('[data-group]')){
-    input.addEventListener('input',()=>{
+    const event = input.dataset.key==='groundSize' ? 'change' : 'input';
+    input.addEventListener(event,()=>{
       if(!input.checkValidity()||input.value==='')return;
       const {group,key}=input.dataset;
       const value=input.type==='checkbox'?input.checked:input.type==='color'||input.tagName==='SELECT'?input.value:Number(input.value);

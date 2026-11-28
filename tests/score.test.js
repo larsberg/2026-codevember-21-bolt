@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { setImmediate } from 'node:timers/promises';
 import { createScore } from '../src/score.js';
+import { MARCH_START, SCORE_CPS } from '../src/score-cues.js';
 import { defaultSetup } from '../src/settings.js';
 
 // The published browser bundle installs pointer listeners on import. Its pattern evaluator
@@ -12,8 +13,29 @@ globalThis.document = new EventTarget();
 const strudel = await import('@strudel/web/dist/index.mjs');
 const source = await readFile(new URL('../src/va-pensiero.strudel', import.meta.url), 'utf8');
 
+test('the saved zero-volume setup reaches Marching from Play and respects pause, seek and speed', () => {
+  const score = createScore();
+  const muted = {enabled:true,volume:0};
+  try {
+    score.configure(muted,true);
+    for (let i=0;i<24*60;i++) score.tick(1/60);
+    assert.ok(score.cycle>MARCH_START && score.advancing && !score.audible);
+    const at = score.cycle;
+    score.configure(muted,false);
+    score.tick(5);
+    assert.equal(score.cycle,at);
+    score.seek(8);
+    score.configure(muted,true,2);
+    score.tick(1);
+    assert.equal(score.cycle,8+2*SCORE_CPS);
+    score.tick(200);
+    assert.ok(score.finished);
+    assert.equal(score.cycle,51);
+  } finally { score.dispose(); }
+});
+
 test('the complete Strudel chorus plays once, keeps time through a pause and rewinds with the pile', async () => {
-  const music = [], impacts = [];
+  const music = [];
   let advanceScheduler, compiled, roomResets = 0;
   const context = Object.assign(new EventTarget(), {
     currentTime: 1, state: 'running',
@@ -35,12 +57,10 @@ test('the complete Strudel chorus plays once, keeps time through a pause and rew
       return compiled;
     },
     async webaudioOutput(hap) { music.push(hap); },
-    async superdough(...args) { impacts.push(args); },
     resetGlobalEffects() { roomResets++; },
   };
   const score = createScore(async () => api, async () => source);
-  const { audio, bassVoice } = defaultSetup();
-  const impact = { speed: 3, point: { x: 1 }, pair: 2 };
+  const { audio } = defaultSetup();
   const advance = (seconds) => {
     for (let i = 0; i < Math.ceil(seconds * 10); i++) {
       if (context.state === 'running') context.currentTime += .1;
@@ -49,9 +69,12 @@ test('the complete Strudel chorus plays once, keeps time through a pause and rew
     }
   };
   try {
-    score.configure(audio, bassVoice, true);
+    score.configure(audio, true);
     await setImmediate();
     assert.equal(compiled.scheduler.cps, 54 / 240);
+    score.configure(audio, true, 2);
+    assert.equal(compiled.scheduler.cps, 108 / 240);
+    score.configure(audio, true, 1);
     const pattern = compiled.scheduler.pattern;
     const haps = pattern.queryArc(0, 51).filter(h => h.hasOnset());
     for (let bar = 0; bar < 51; bar++) {
@@ -73,45 +96,74 @@ test('the complete Strudel chorus plays once, keeps time through a pause and rew
     await setImmediate();
     assert.ok(music.length > 0);
     assert.equal(music[0].value.gain, haps[0].value.gain * audio.volume);
-    score.strike(impact);
-    score.strike(impact);
-    assert.equal(impacts.length, 1);
-    const [[tone, when, duration]] = impacts;
-    assert.equal(tone.note, bassVoice.note + 12);
-    assert.ok(tone.pan > .5 && when > context.currentTime);
-    assert.equal(duration, bassVoice.hold);
-
     advance(60);
-    score.configure(audio, bassVoice, false);
+    assert.ok(score.audible);
+    score.configure(audio, false);
     assert.equal(score.state.running, false);
+    assert.equal(score.audible,false);
+    const pausedCycle = score.cycle;
     const pausedBar = score.state.bar;
     const pausedNotes = music.length;
     assert.ok(pausedBar > 12);
     advance(10);
-    score.strike(impact);
-    assert.equal(impacts.length, 1);
     assert.equal(music.length, pausedNotes);
     assert.equal(score.state.bar, pausedBar);
+    assert.equal(score.cycle,pausedCycle);
 
-    score.configure(audio, { ...bassVoice, level: 0 }, true);
+    score.configure(audio, true);
     advance(175);
     assert.ok(score.finished);
+    assert.equal(score.cycle,51);
+    assert.equal(score.audible,false);
     assert.equal(score.state.bar, 51);
     assert.ok(music.some(h => +h.whole.begin === 50 && h.value.note === 'f#2'));
-    score.strike(impact);
-    assert.equal(impacts.length, 1);
     assert.equal(advanceScheduler, undefined);
 
     score.reset();
     assert.equal(roomResets, 1);
     assert.equal(score.finished, false);
     assert.equal(score.state.bar, 1);
+    assert.equal(score.cycle,0);
     const previousNotes = music.length;
     score.tick();
     await setImmediate();
     assert.ok(score.state.musicNotes > 0);
     assert.equal(+music[previousNotes].whole.begin, 0);
     assert.equal(music[previousNotes].value.note, 'g#3');
+
+    score.configure(audio,false);
+    score.seek(28);
+    assert.equal(score.cycle,28);
+    assert.equal(score.state.bar,29);
+    const beforeJump = music.length;
+    advance(1);
+    assert.equal(music.length,beforeJump);
+    score.configure(audio,true);
+    score.tick();
+    await setImmediate();
+    assert.ok(music.slice(beforeJump).some(hap=>+hap.whole.begin===0 && hap.value.note==='c#5'));
+    advance(1);
+    assert.ok(score.cycle>28 && score.cycle<29);
+
+    const beforeMute = score.cycle;
+    score.configure({...audio,volume:0},true);
+    score.tick(2);
+    assert.ok(Math.abs(score.cycle-beforeMute-2*SCORE_CPS)<1e-6);
+    const beforeUnmute = score.cycle;
+    score.configure(audio,true);
+    score.tick();
+    await setImmediate();
+    advance(1);
+    assert.ok(score.audible && score.cycle>beforeUnmute && score.cycle<beforeUnmute+1);
+
+    score.seek(51);
+    assert.ok(score.finished);
+    assert.equal(advanceScheduler,undefined);
+    score.seek(0);
+    score.tick();
+    await setImmediate();
+    assert.equal(score.state.bar,1);
+    assert.ok(!score.finished);
   } finally {
     score.dispose();
   }

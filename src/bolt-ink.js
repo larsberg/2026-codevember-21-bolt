@@ -1,4 +1,5 @@
-import { BufferGeometry, DoubleSide, Float32BufferAttribute, MeshStandardMaterial, ShaderMaterial, Vector2, Vector3 } from 'three';
+import { BufferGeometry, DoubleSide, Float32BufferAttribute, MeshStandardMaterial, Plane, ShaderMaterial, Vector2, Vector3 } from 'three';
+import { FLOOR, SCENE_SCALE } from './bolt-choreography.js';
 import { applyMaterialSettings } from './material-settings.js';
 
 // Store one reusable ribbon for each drafted edge. A contour carries the two
@@ -50,7 +51,10 @@ export function buildLinework(strokes, shells) {
 }
 
 export function createBoltInk() {
-  const surface = new MeshStandardMaterial({ toneMapped: false });
+  // The collision solver permits slight contact overlap. Hide just the portion
+  // of a face or ink stroke on the underside of the floor.
+  const clippingPlanes = [new Plane(new Vector3(0,1,0),-FLOOR*SCENE_SCALE)];
+  const surface = new MeshStandardMaterial({ toneMapped:false, clippingPlanes, clipShadows:true });
   surface.onBeforeCompile = shader => {
     shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', `
       float relief = mix(.985, 1., clamp(luminance(outgoingLight), 0., 1.));
@@ -59,9 +63,10 @@ export function createBoltInk() {
   };
   surface.customProgramCacheKey = () => 'bolt-paper';
   const strokes = new ShaderMaterial({
-    transparent: true, depthWrite: false, side: DoubleSide,
+    transparent: true, depthWrite: false, side: DoubleSide, clipping:true, clippingPlanes,
     uniforms: { viewport: { value: new Vector2(1,1) }, alpha: { value: 1 } },
     vertexShader: `
+      #include <clipping_planes_pars_vertex>
       attribute vec3 otherEnd, faceA, faceB;
       attribute vec2 sideSign;
       uniform vec2 viewport;
@@ -70,6 +75,8 @@ export function createBoltInk() {
       void main() {
         mat4 mv = modelViewMatrix * instanceMatrix;
         vec4 p = mv * vec4(position,1.), q = mv * vec4(otherEnd,1.);
+        vec4 mvPosition = p;
+        #include <clipping_planes_vertex>
         vec4 clip = projectionMatrix * p, end = projectionMatrix * q;
         bool outline = dot(faceA,faceA) > .1;
         if (outline) {
@@ -89,9 +96,11 @@ export function createBoltInk() {
         gl_Position = clip;
       }`,
     fragmentShader: `
+      #include <clipping_planes_pars_fragment>
       uniform float alpha;
       varying float coverage, offset;
       void main() {
+        #include <clipping_planes_fragment>
         float ink = 1.-smoothstep(coverage-.50,coverage+.50,abs(offset));
         gl_FragColor = vec4(0.,0.,0.,alpha*ink);
         #include <colorspace_fragment>

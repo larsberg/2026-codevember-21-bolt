@@ -1,4 +1,4 @@
-import { BufferGeometry, Float32BufferAttribute } from 'three';
+import { BufferGeometry, Float32BufferAttribute, Vector3 } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { buildLinework } from './bolt-ink.js';
 
@@ -83,7 +83,6 @@ function hull(rows, sides) {
     type: 'hull',
     points: rows.flatMap(row => Array.from({ length: sides }, (_, i) => point(row, i * TAU / sides))),
     restitution: .12,
-    enableHitEvents: true,
   };
 }
 
@@ -250,6 +249,25 @@ function makeHead(spec, y, ink) {
   return { geometry, colliders };
 }
 
+// For uniform metal the centroid is the volume-weighted mean of the mesh's
+// signed tetrahedra. The visible thread cuts and socket count toward balance.
+function lightEndAttachment(geometry, low, high) {
+  const positions = geometry.attributes.position, indices = geometry.index.array;
+  const a = new Vector3(), b = new Vector3(), c = new Vector3(), cross = new Vector3();
+  let volume = 0, moment = 0;
+  for (let i = 0; i < indices.length; i += 3) {
+    a.fromBufferAttribute(positions,indices[i]);
+    b.fromBufferAttribute(positions,indices[i+1]);
+    c.fromBufferAttribute(positions,indices[i+2]);
+    const signedVolume = a.dot(cross.crossVectors(b,c))/6;
+    volume += signedVolume;
+    moment += signedVolume*(a.y+b.y+c.y)/4;
+  }
+  const bias = moment/volume - (low+high)/2;
+  // Pick the same threaded end for balanced studs on every release.
+  return new Vector3(0,bias >= -.005*(high-low) ? low : high,0);
+}
+
 export function createBoltModels() {
   const models = [];
   for (const spec of profiles) {
@@ -261,7 +279,9 @@ export function createBoltModels() {
     const linework = buildLinework(strokes,[shaft.envelope,...(head?.geometry ?? [])]);
     shaft.envelope.dispose();
     for (const part of parts) part.dispose();
-    models.push({ id: spec.id, geometry, linework, halfLength: spec.length/2,
+    const low = -spec.length/2, high = spec.length/2 + (spec.height ?? 0);
+    models.push({ id: spec.id, geometry, linework, low, high, radius: spec.width ?? spec.radius,
+      localForcePoint: lightEndAttachment(geometry,low,high),
       colliders: [...shaft.colliders, ...(head?.colliders ?? [])] });
   }
   return models;

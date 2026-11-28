@@ -3,7 +3,7 @@ import { attachPlayerBridge } from './player-bridge.js';
 import './style.css';
 import './mesh-style.css';
 import {
-  NeutralToneMapping, DirectionalLight, HemisphereLight, PCFShadowMap,
+  Color, NeutralToneMapping, DirectionalLight, HemisphereLight, PCFShadowMap,
   MOUSE, TOUCH, PerspectiveCamera, PMREMGenerator, Scene, SpotLight, SRGBColorSpace, Vector3, WebGLRenderer,
 } from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
@@ -11,7 +11,10 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { applyCameraView, captureCameraView, configureOrbitInputs } from './camera.js';
 import { initPhysics } from './physics.js';
 import { createScore } from './score.js';
+import { CHORUS_BARS } from './score-cues.js';
+import { createScoreTimeline } from './score-timeline.js';
 import { createBoltPile } from './bolt-pile.js';
+import { FLOOR, SCENE_SCALE } from './bolt-choreography.js';
 import { createControls } from './controls.js';
 import { defaultSetup, validateSetup, DEFAULT_CAMERA } from './settings.js';
 import { requestSetup } from './persistence.js';
@@ -23,27 +26,27 @@ import { drawerRequested } from './drawer-url.js';
 import { bindMaterialControls } from './material-controls.js';
 import { applyStudioPalette } from './studio-palettes.js';
 import { createSceneEffects } from './scene-effects.js';
-import { createRadialBackground } from './radial-background.js';
 let settings = defaultSetup(), setupLoadError;
 try { settings = await requestSetup(); } catch (error) { setupLoadError = error.message; console.warn(error.message); }
 await initPhysics();
 const canvas = document.querySelector('canvas');
 const renderer = new WebGLRenderer({ canvas, antialias: true, stencil: true, powerPreference: 'high-performance' });
+renderer.localClippingEnabled = true;
 renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5)); renderer.outputColorSpace = SRGBColorSpace;
 renderer.toneMapping = NeutralToneMapping; renderer.toneMappingExposure = .9;
 renderer.shadowMap.enabled = true; renderer.shadowMap.type = PCFShadowMap;
 const scene = new Scene();
-const background = createRadialBackground();
-scene.add(background.mesh);
+const paperTint = new Color();
+scene.background = new Color();
 // Preserve the studio camera range.
 const camera = new PerspectiveCamera(42, innerWidth / innerHeight, .1, 900);
-const orbit = new OrbitControls(camera, canvas);
+const groundCamera = camera.clone();
+const orbit = new OrbitControls(groundCamera, canvas);
 configureOrbitInputs(orbit);
 orbit.mouseButtons = { LEFT: MOUSE.ROTATE, MIDDLE: MOUSE.DOLLY, RIGHT: MOUSE.PAN };
 orbit.enablePan = true; orbit.touches = { ONE: TOUCH.ROTATE, TWO: TOUCH.DOLLY_PAN };
 orbit.minPolarAngle = .09; orbit.maxPolarAngle = Math.PI - .09;
-orbit.enableDamping = true; orbit.dampingFactor = .07;
-const focus = new Vector3();
+const cameraOrigin = new Vector3(0,(FLOOR+2)*SCENE_SCALE,0);
 const pmrem = new PMREMGenerator(renderer), room = new RoomEnvironment();
 let environmentBlur = settings.lighting.environment.blur;
 let environment = pmrem.fromScene(room, environmentBlur); scene.environment = environment.texture;
@@ -74,24 +77,70 @@ const effects = createSceneEffects(renderer, scene, camera, { clampBeauty: false
 
 const score = createScore();
 let simulation;
-function rebuild(next) {
-  const candidate = createBoltPile(next, score.strike);
+let seekRevision = 0, seekTarget;
+function installSimulation(candidate) {
   candidate.resize(innerWidth, innerHeight);
   simulation?.dispose();
-  score.reset();
   simulation = candidate;
   scene.add(simulation.root);
   invalidateShadows();
+}
+function rebuild(next) {
+  seekRevision++;
+  seekTarget = undefined;
+  installSimulation(createBoltPile(next));
+  score.reset();
 }
 rebuild(settings);
 let controls, lightingControls, materialControls;
 const lights = { directional: light, hemisphere, spotlight, fill };
 const finished = () => simulation.finished && score.finished;
-const playing = () => settings.motion.playing && !finished();
-const running = () => playing() && !document.hidden;
+const playing = () => settings.motion.playing && (seekTarget !== undefined || !finished());
+const running = () => playing() && seekTarget === undefined && !document.hidden;
+
+async function seek(cycle) {
+  if (!Number.isFinite(cycle)) return;
+  const target = Math.max(0, Math.min(CHORUS_BARS,cycle));
+  const revision = ++seekRevision;
+  seekTarget = target;
+  syncSound();
+  let candidate;
+  try {
+    // Reconstruct the seeded performance at the requested bar.
+    candidate = createBoltPile(settings);
+    let deadline = performance.now()+8;
+    for (const _ of candidate.sampleAt(target)) {
+      if (revision !== seekRevision) return;
+      if (performance.now() < deadline) continue;
+      await new Promise(resolve=>requestAnimationFrame(resolve));
+      deadline = performance.now()+8;
+    }
+    if (revision !== seekRevision) return;
+    candidate.configure(settings);
+    installSimulation(candidate);
+    candidate = undefined;
+    score.seek(target);
+  } finally {
+    candidate?.dispose();
+    if (revision === seekRevision) {
+      seekTarget = undefined;
+      syncSound();
+      controls?.set(settings);
+    }
+  }
+}
 
 function syncSound() {
-  score.configure(settings.audio, settings.bassVoice, running(), settings.motion.speed);
+  score.configure(settings.audio, running(), settings.motion.speed);
+}
+
+function selectCue(cue) {
+  const wasSeeking = seekTarget !== undefined;
+  seekRevision++;
+  seekTarget = undefined;
+  simulation.selectCue(cue);
+  if (wasSeeking) syncSound();
+  timeline.update(score.cycle,playing(),false,simulation.activeCue);
 }
 
 function invalidateShadows() {
@@ -104,14 +153,16 @@ function invalidateShadows() {
 function configure(restoreCamera = false) {
   simulation.configure(settings);
   syncSound();
-  background.setColors(settings.drafting.darkMode ? settings.darkPalette : settings.studio);
+  if (restoreCamera) applyCameraView(settings.camera, groundCamera, orbit, cameraOrigin);
+  const paper = settings.drafting.darkMode ? settings.darkPalette : settings.studio;
+  scene.background.set(paper.backgroundStart).lerp(paperTint.set(paper.backgroundStop),.5);
   renderer.toneMappingExposure = settings.studio.exposure;
   materialControls?.set(settings.materials);
   configureEnvironment();
   const env = settings.lighting.environment;
   scene.environmentRotation.y = env.rotation * Math.PI / 180;
   scene.environmentIntensity = env.enabled ? env.intensity : 0;
-  applyStudioLighting(settings.lighting, lights, focus);
+  applyStudioLighting(settings.lighting, lights, orbit.target);
   lightingControls?.set(settings.lighting);
   for (const source of [light, fill, spotlight]) {
     source.shadow.intensity = settings.studio.shadowOpacity;
@@ -120,7 +171,6 @@ function configure(restoreCamera = false) {
   effects.configure(settings.lighting.occlusion);
   effects.configureBloom(settings.bloom);
   effects.configureFocus(settings.focus);
-  if (restoreCamera) applyCameraView(settings.camera, camera, orbit, focus);
   if (settings.visibility.fps && !controls) mountControls();
   controls?.set(settings);
 }
@@ -138,24 +188,33 @@ function restore(value) {
 function change(group, key, value) {
   const next = { ...settings, [group]: { ...settings[group], [key]: value } };
   settings = validateSetup(next);
-  if (group === 'audio' || group === 'bassVoice') {
+  if (group === 'physics') {
+    simulation.configurePhysics(settings.physics);
+    controls?.set(settings);
+  } else if (group === 'motion') {
+    simulation.configureMotion(settings.motion);
+    if (key==='playing' || key==='speed') syncSound();
+    controls?.set(settings);
+  } else if (group === 'audio') {
     syncSound();
     controls?.set(settings);
   } else configure(group === 'camera');
   controls?.status('Unsaved changes');
 }
 
-function framePile() {
-  const zoom = Math.min(1.18, camera.aspect * .79);
-  if (camera.zoom === zoom) return;
-  camera.zoom = zoom;
-  camera.updateProjectionMatrix();
-}
-
 function render() {
-  framePile();
-  followShadow(focus);
-  effects.render(focus);
+  const shot = simulation.shot;
+  shot.setBase(groundCamera.position,orbit.target);
+  orbit.enabled = !shot.mounted;
+  if (camera.far !== groundCamera.far) {
+    camera.far = groundCamera.far;
+    camera.updateProjectionMatrix();
+  }
+  camera.position.copy(shot.position);
+  camera.lookAt(shot.target);
+  camera.updateMatrixWorld();
+  followShadow(shot.target);
+  effects.render(shot.target);
 }
 
 function setPlaying(value) {
@@ -166,6 +225,10 @@ function setPlaying(value) {
     syncSound();
     controls?.set(settings);
   }
+}
+
+function captureSetup() {
+  return { ...settings, camera:captureCameraView(groundCamera,orbit,cameraOrigin) };
 }
 
 const actions = {
@@ -179,10 +242,31 @@ const actions = {
   },
   async save() {
     if(controls?.seedDraft)actions.applySeed(controls.seedDraft);
-    settings.camera = captureCameraView(camera, orbit, focus);
+    settings = captureSetup();
     const saved = await requestSetup('PUT', settings);
     controls?.status(import.meta.env.PROD ? 'Saved on this device.' : 'Saved to public/settings.json.');
     return saved;
+  },
+  async copySettings() {
+    const json = JSON.stringify(captureSetup(),null,2);
+    try {
+      await navigator.clipboard.writeText(json);
+    } catch {
+      // Some embedded browsers allow copying only from a selection.
+      const previous = document.activeElement;
+      const text = document.createElement('textarea');
+      text.value = json;
+      text.style.cssText = 'position:fixed;opacity:0;pointer-events:none';
+      document.body.append(text);
+      try {
+        text.select();
+        if (!document.execCommand('copy')) throw Error('Clipboard access unavailable.');
+      } finally {
+        text.remove();
+        previous?.focus({preventScroll:true});
+      }
+    }
+    controls?.status('Settings copied.');
   },
   async reload() {
     restore(await requestSetup());
@@ -229,6 +313,12 @@ const actions = {
     }, 'image/png');
   },
 };
+const timeline = createScoreTimeline(canvas.parentElement, {
+  seek: cycle => void seek(cycle).catch(console.error),
+  selectCue,
+  togglePlaying: actions.togglePlaying,
+});
+
 function mountControls() {
   if (controls) return;
   controls = createControls({ ...actions, settings, isPlaying: playing });
@@ -273,32 +363,33 @@ document.addEventListener('keydown', event => {
 function resize() {
   renderer.setSize(innerWidth, innerHeight, false);
   simulation.resize(innerWidth, innerHeight);
-  background.resize(innerWidth, innerHeight);
   effects.resize(innerWidth, innerHeight);
   camera.aspect = innerWidth / innerHeight;
   camera.updateProjectionMatrix();
-  framePile();
+  groundCamera.aspect = camera.aspect;
+  groundCamera.updateProjectionMatrix();
 }
 window.addEventListener('resize', resize);
 resize();
 orbit.addEventListener('end', () => {
-  settings.camera = captureCameraView(camera, orbit, focus);
+  settings.camera = captureCameraView(groundCamera, orbit, cameraOrigin);
   controls?.set(settings);
 });
 let previousTime;
 renderer.setAnimationLoop(now => {
   const dt = (now - (previousTime ?? now)) / 1000;
   previousTime = now;
-  orbit.update();
   if (running()) {
-    const ended = score.tick();
-    if (simulation.step(dt,score.cycle,score.audible)) invalidateShadows();
+    simulation.shot.setBase(groundCamera.position,orbit.target);
+    const ended = score.tick(dt);
+    if (simulation.step(dt*settings.motion.speed,score.cycle,score.advancing)) invalidateShadows();
     if (ended || finished()) {
       syncSound();
       controls?.set(settings);
     }
   }
   render();
+  timeline.update(seekTarget ?? score.cycle,playing(),seekTarget !== undefined,simulation.activeCue);
   controls?.frame();
 });
 document.addEventListener('visibilitychange', () => {
@@ -312,17 +403,17 @@ const sketch = {
   setup(value) { restore(value); return sketch.getSetup(); },
   play() { setPlaying(true); },
   pause() { setPlaying(false); },
-  reset: actions.reset, saveSetup: actions.save, loadSetup: actions.reload,
+  reset: actions.reset, saveSetup: actions.save, loadSetup: actions.reload, seek,
 };
 window.__boltSketch = sketch;
 const detachPlayer = attachPlayerBridge(sketch);
 window.addEventListener('pagehide', () => {
+  seekRevision++;
   renderer.setAnimationLoop(null);
   detachPlayer();
   score.dispose();
   simulation.dispose();
   orbit.dispose();
-  background.dispose();
   effects.dispose();
   for (const source of [light, fill, spotlight]) source.shadow.dispose();
   environment.dispose();
