@@ -101,7 +101,7 @@ function seek(cycle) {
   score.seek(target);
   simulation.seek(target);
   syncSound();
-  timeline.update(target,playing(),simulation.activeCue);
+  timeline?.update(target,playing(),simulation.activeCue);
   controls?.set(settings);
 }
 
@@ -111,7 +111,7 @@ function syncSound() {
 
 function selectCue(cue) {
   simulation.selectCue(cue);
-  timeline.update(score.cycle,playing(),simulation.activeCue);
+  timeline?.update(score.cycle,playing(),simulation.activeCue);
 }
 
 function invalidateShadows() {
@@ -287,11 +287,7 @@ const actions = {
     }, 'image/png');
   },
 };
-const timeline = createScoreTimeline(canvas.parentElement, {
-  seek,
-  selectCue,
-  togglePlaying: actions.togglePlaying,
-});
+let timeline;
 
 function mountControls() {
   if (controls) return;
@@ -311,7 +307,13 @@ function mountControls() {
 
 let uiVisible = false;
 function showControls(show) {
-  if (show) mountControls();
+  if (show) {
+    mountControls();
+    timeline ??= createScoreTimeline(canvas.parentElement, { seek, selectCue, togglePlaying: actions.togglePlaying });
+  } else if (timeline) {
+    timeline.remove();
+    timeline = undefined;
+  }
   uiVisible = show;
   controls?.showControls(show);
 }
@@ -364,7 +366,7 @@ renderer.setAnimationLoop(now => {
     }
   }
   render();
-  timeline.update(score.cycle,playing(),simulation.activeCue);
+  timeline?.update(score.cycle,playing(),simulation.activeCue);
   controls?.frame();
 });
 document.addEventListener('visibilitychange', () => {

@@ -49,6 +49,7 @@ export function createScoreTimeline(container, { seek, selectCue, togglePlaying 
   });
   container.append(timeline);
   return {
+    remove() { timeline.remove(); },
     update(cycle, playing, active) {
       if (!editing) {
         slider.valueAsNumber = cycle;
