@@ -2,8 +2,9 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { setImmediate } from 'node:timers/promises';
+import { standingPulse } from '../src/bolt-choreography.js';
 import { createScore } from '../src/score.js';
-import { MARCH_START, SCORE_CPS } from '../src/score-cues.js';
+import { cueAt, MARCH_START, phraseStrength, SCORE_CPS } from '../src/score-cues.js';
 import { defaultSetup } from '../src/settings.js';
 
 // The published browser bundle installs pointer listeners on import. Its pattern evaluator
@@ -90,6 +91,30 @@ test('the complete Strudel chorus plays once, keeps time through a pause and rew
     const held = voices.filter(h => +h.whole.begin === 48);
     assert.equal(held.length, 4);
     assert.ok(held.every(h => +h.endClipped === 49.25));
+    assert.equal(cueAt(10.999).state,'drop');
+    assert.equal(cueAt(11).state,'standing');
+    assert.equal(cueAt(11.499).state,'standing');
+    assert.equal(cueAt(11.5).state,'rollercoaster');
+    assert.equal(cueAt(+firstVoice.whole.begin).state,'rollercoaster');
+    assert.equal(cueAt(3.999).state,'drop');
+    assert.equal(cueAt(4).state,'standing');
+    assert.equal(cueAt(28).state,'spread');
+    for (const cycle of [30,32,34,35.999]) assert.equal(cueAt(cycle),cueAt(28));
+    assert.equal(cueAt(36).state,'standing');
+    const notes = await score.prepareNotes();
+    assert.equal(notes.find(n=>n.start===48).end,49.25);
+    assert.equal(notes.filter(n=>n.start===28).length,1);
+    assert.equal(standingPulse(notes,10.5,0),0);
+    assert.equal(standingPulse(notes,11.80,1),0);
+    assert.ok(standingPulse(notes,11.80,0)>.5);
+    assert.ok(standingPulse(notes,11.855,1)>.5);
+    for (const cycle of [44,46]) {
+      assert.ok(voices.some(h=>+h.whole.begin===cycle && h.value.note==='d#5'));
+      const cue = cueAt(cycle);
+      assert.equal(cue.state,'rollercoaster');
+      assert.ok(phraseStrength(cue,cycle-cue.cycle)>phraseStrength(cue,cycle-cue.cycle-1));
+    }
+    assert.ok(cueAt(+held[0].endClipped).recline);
     assert.equal(pattern.queryArc(51, 53).length, 0);
 
     score.tick();

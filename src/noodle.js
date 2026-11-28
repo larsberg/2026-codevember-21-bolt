@@ -52,18 +52,26 @@ export function createNoodle() {
   }
   // The joint solver works in bind-pose units. Scale its solved pose about
   // the floor for both the wireframe and the points that exert real forces.
-  function spinePoint(fraction,target = new Vector3()) {
-    if (!movingPath) return path.getPointAt(fraction,target);
-    movingPath.getPoint(fraction,target);
+  function scaleChainPoint(target) {
     target.sub(pivot).multiplyScalar(boneScale).add(pivot);
     // Keep the bottom ring on the floor as link spacing changes independently of thickness.
     target.y += verticalRadius-RADIUS*boneScale+floorLift;
     return target;
   }
 
+  function spinePoint(fraction,target = new Vector3()) {
+    if (!movingPath) return path.getPointAt(fraction,target);
+    return scaleChainPoint(movingPath.getPoint(fraction,target));
+  }
+
   return {
     mesh,
     spinePoint,
+    colliderCenter(index,target) {
+      // Chain bodies run head to tail. Map their solver coordinates to the
+      // same scaled pose used by the tube rings and bolt attachments.
+      return scaleChainPoint(target.copy(chain.bodies[index].getPosition()));
+    },
     bindSurface(along,around) {
       const u = along*LENGTH_SEGMENTS, v = around*RADIAL_SEGMENTS;
       const ring = Math.min(Math.floor(u),LENGTH_SEGMENTS-1);
@@ -81,15 +89,33 @@ export function createNoodle() {
     surfacePoint({a,b,c,weights},target = new Vector3()) {
       return target.fromBufferAttribute(vertices,a).multiplyScalar(weights.x)
         .addScaledVector(vertex.fromBufferAttribute(vertices,b),weights.y)
-        .addScaledVector(vertex.fromBufferAttribute(vertices,c),weights.z);
+        .addScaledVector(vertex.fromBufferAttribute(vertices,c),weights.z).applyMatrix4(mesh.matrix);
     },
-    startChain() {
+    rotateAroundLens(eye,axis,angle) {
+      if (angle===0 && mesh.quaternion.w===1 && mesh.position.lengthSq()===0) return;
+      mesh.quaternion.setFromAxisAngle(axis,angle);
+      mesh.position.copy(eye).applyQuaternion(mesh.quaternion).negate().add(eye);
+      mesh.updateMatrix();
+      if (!angle) return;
+      // Lift the rotated surface only if its lower edge would enter the floor.
+      const m = mesh.matrix.elements;
+      let low = Infinity;
+      for (let i=0;i<vertices.count;i++) {
+        low = Math.min(low,m[1]*vertices.getX(i)+m[5]*vertices.getY(i)+m[9]*vertices.getZ(i)+m[13]);
+      }
+      if (low<FLOOR) {
+        mesh.position.y += FLOOR-low;
+        mesh.updateMatrix();
+      }
+    },
+    configureJoints(settings) { chain?.configureJoints(settings); },
+    startChain(jointSettings) {
       if (chain) return;
       const initialPoints = path.getSpacedPoints(LENGTH_SEGMENTS).reverse();
       chain = createChain({segments:initialPoints.length,radius:.33,core:.65,seed:0},
         {gravity:0,damping:2.8,followAcceleration:3.2,centerAttraction:0,twistResistance:7,
           colliderFriction:0,dragStrength:5},
-        material,material,{enabled:false},{initialPoints,length:length/LENGTH_SEGMENTS,planar:true,open:true});
+        material,material,{enabled:false},{initialPoints,length:length/LENGTH_SEGMENTS,planar:true,open:true,jointSettings});
       movingPath = new CatmullRomCurve3(chain.bones.map(bone=>bone.position).reverse());
       chain.drag(0,initialPoints[0]);
     },

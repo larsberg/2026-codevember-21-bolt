@@ -5,11 +5,26 @@
   "motion": {
     "playing": true,
     "speed": 1,
-    "transitionSeconds": 1
+    "transitionSeconds": 5,
+    "coilTurns": 2.4,
+    "coilRadius": 92,
+    "coilRate": 0.6,
+    "spreadSize": 6,
+    "spreadRotation": 24,
+    "spreadWinding": 30,
+    "flightHeight": 15
   },
   "physics": {
+    "jointStiffness": 0.1,
+    "jointBendLimit": 7,
+    "jointTwistMin": -167,
+    "jointTwistMax": 126,
     "dropGravity": 32,
     "gravity": 10,
+    "swayGravity": 2.4,
+    "marchGravity": 10,
+    "flightGravity": 1.2,
+    "spreadGravity": 1.2,
     "boltFriction": 0.04,
     "groundFriction": 2,
     "groundSize": 200,
@@ -18,15 +33,19 @@
     "restitution": 0.25,
     "standingLift": 94,
     "noodlePull": 2.55,
+    "flightStiffness": 80,
+    "flightDamping": 0.8,
     "marchStride": 1.05,
-    "marchSway": 7.3
+    "marchSway": 7.3,
+    "marchHeight": 45,
+    "marchBoneLength": 33
   },
   "drafting": {
-    "darkMode": false
+    "darkMode": true
   },
   "darkPalette": {
-    "backgroundStart": "#252d3a",
-    "backgroundStop": "#141920"
+    "backgroundStart": "#000000",
+    "backgroundStop": "#000000"
   },
   "studio": {
     "backgroundStart": "#fffdf7",
@@ -49,20 +68,21 @@
   },
   "audio": {
     "enabled": true,
-    "volume": 0
+    "volume": 0.89
   },
   "visibility": {
-    "fps": false
+    "fps": false,
+    "noodle": false
   },
   "camera": {
-    "yaw": 23,
-    "elevation": 24,
-    "distance": 13.8,
+    "yaw": 45.6383689839,
+    "elevation": 3.2551804813,
+    "distance": 15.4723202727,
     "minDistance": 0.75,
     "maxDistance": 600,
-    "offsetX": 0,
-    "offsetY": 0,
-    "offsetZ": 0
+    "offsetX": 0.0129831269,
+    "offsetY": 0.5129664035,
+    "offsetZ": 0.038332787
   },
   "version": 2,
   "sketch": "21-bolt",

@@ -1,13 +1,21 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { Matrix4, Quaternion, Triangle, Vector2, Vector3 } from 'three';
+import { Frustum, Matrix4, PerspectiveCamera, Quaternion, Sphere, Triangle, Vector2, Vector3 } from 'three';
 import { createBoltPile } from '../src/bolt-pile.js';
 import { createBoltModels } from '../src/bolt-models.js';
-import { BOLT_COUNT, BOLT_STATE, FLOOR, SCENE_SCALE, applyStandingForce, transitionAmount } from '../src/bolt-choreography.js';
+import { BOLT_COUNT, BOLT_STATE, DROP_DURATION, FLOOR, SCENE_SCALE, applyStandingForce, transitionAmount } from '../src/bolt-choreography.js';
+import { VERTICAL_FOV } from '../src/noodle-camera.js';
 import { createNoodle } from '../src/noodle.js';
 import { createPhysics, getPhysicsEngine, initPhysics, PHYSICS_STEP } from '../src/physics.js';
 import { defaultSetup } from '../src/settings.js';
 import { CHORUS_BARS, FLIGHT_END, FLIGHT_START, MARCH_END, MARCH_START, SCORE_CUES, SCORE_CPS, SPREAD_START, SPREAD_END } from '../src/score-cues.js';
+
+const openingTicks = Math.ceil(DROP_DURATION*120);
+
+function playThrough(pile,end) {
+  const frames = Math.ceil(end/SCORE_CPS/PHYSICS_STEP);
+  for (let i=1;i<=frames;i++) pile.step(PHYSICS_STEP,Math.min(end,i*PHYSICS_STEP*SCORE_CPS),true);
+}
 
 function cast(pile) {
   return pile.root.children.filter(batch => batch.isInstancedMesh && batch.castShadow);
@@ -52,11 +60,16 @@ test('surface bindings stay on their original wireframe triangles from rest thro
 test('the pile transitions from Drop to Standing under forces at the light ends', async t => {
   await initPhysics();
   const settings = defaultSetup();
-  const pile = createBoltPile(settings);
+  // The upper choir holds its final chord across the barline.
+  const pile = createBoltPile(settings,[{start:48,end:49.25,gain:.41}]);
   try {
     const batches = cast(pile);
     const skin = pile.root.getObjectByName('Noodle');
-    assert.ok(skin.visible && skin.material.wireframe);
+    assert.ok(!skin.visible && skin.material.wireframe);
+    pile.configure({...settings,visibility:{...settings.visibility,noodle:true}});
+    assert.ok(skin.visible);
+    pile.configure(settings);
+    assert.ok(!skin.visible);
     const noodleVertices = skin.geometry.attributes.position.array.slice();
     const noodleTransform = skin.matrix.clone();
     assert.equal(pile.state.emitted,1);
@@ -76,16 +89,16 @@ test('the pile transitions from Drop to Standing under forces at the light ends'
     tips.mock.restore();
     spy.mock.restore();
     let previous = 1;
-    for (let tick=1; tick<360; tick++) {
+    for (let tick=1; tick<openingTicks; tick++) {
       pile.step(1/120,0,false);
       const visible = batches.reduce((sum,b)=>sum+b.count,0);
       assert.ok(visible>=previous && visible<=previous+1);
-      if (tick===119) assert.ok(visible>80 && visible<110);
+      if (tick===Math.floor(openingTicks/2)) assert.ok(visible>115 && visible<122);
       previous = visible;
     }
     assert.equal(pile.state.movement,BOLT_STATE.DROP);
     assert.equal(pile.state.emitted,BOLT_COUNT);
-    assert.equal(pile.state.dropTime,3);
+    assert.equal(pile.state.dropTime,DROP_DURATION);
     assert.ok(pile.state.meanRadius<5 && pile.state.meanHeight<2 && pile.state.colliders>BOLT_COUNT);
     const pose = new Matrix4();
     const spine = skin.geometry.parameters.path.getSpacedPoints(64);
@@ -100,13 +113,14 @@ test('the pile transitions from Drop to Standing under forces at the light ends'
     const dropDistance = distanceToNoodle();
     const rebuild = createBoltPile(settings);
     try {
-      // The same seed and three seconds in coarser frames produce the same pile.
-      for (let i=0;i<72;i++) rebuild.step(1/24,0,false);
+      // The same four bars in coarser render frames produce the same pile.
+      for (let i=0;i<Math.floor(openingTicks/5);i++) rebuild.step(1/24,0,false);
+      for (let i=0;i<openingTicks%5;i++) rebuild.step(1/120,0,false);
       cast(rebuild).forEach((b,i)=>assert.deepEqual(b.instanceMatrix.array,batches[i].instanceMatrix.array));
     } finally { rebuild.dispose(); }
 
     const poseMutators = ['setTransform','setAngularVelocity','applyTorque'].map(method=>t.mock.method(body,method));
-    for (const [cycle,audible] of [[0,false],[1.7,true],[10.8,true],[23.2,true],[44.2,true],[44.2,false]]) {
+    for (const [cycle,audible] of [[0,false],[4.5,true],[9.8,true],[20.2,true],[47.2,true],[47.2,false]]) {
       for (let frame=0; frame<180; frame++) pile.step(PHYSICS_STEP,cycle,audible);
       const calls = [], apply = body.applyForce;
       const sample = t.mock.method(body,'applyForce',function (force,point,wake) {
@@ -131,6 +145,14 @@ test('the pile transitions from Drop to Standing under forces at the light ends'
       assert.equal(state.movement,BOLT_STATE.STANDING);
       assert.ok(state.meanHeight>0 && state.meanHeight<3);
     }
+    const restHeight = pile.state.meanHeight;
+    let crest = restHeight;
+    for (let frame=0;frame<330;frame++) {
+      pile.step(PHYSICS_STEP,48+frame*PHYSICS_STEP*SCORE_CPS,true);
+      if (frame%6===0) crest = Math.max(crest,pile.state.meanHeight);
+    }
+    assert.ok(crest>restHeight+.25,'the held note visibly lifts the pile');
+    assert.ok(crest>pile.state.meanHeight+.25,'the pile descends on the trailing edge');
     for (const mutator of poseMutators) {
       assert.ok(mutator.mock.calls.every(call=>call.this.getType()!=='dynamic'));
       mutator.mock.restore();
@@ -158,8 +180,44 @@ test('the pile transitions from Drop to Standing under forces at the light ends'
   } finally { pile.dispose(); }
 });
 
+test('all 224 releases start offscreen and fall through the opening shot', async () => {
+  await initPhysics();
+  const pile = createBoltPile(defaultSetup());
+  const camera = new PerspectiveCamera(VERTICAL_FOV,16/9,.1,900);
+  const batches = cast(pile), counts = batches.map(()=>0);
+  const matrix = new Matrix4(), sphere = new Sphere(), frustum = new Frustum();
+  pile.root.updateMatrixWorld();
+  let entered = false;
+  try {
+    for (let tick=0;tick<=openingTicks;tick++) {
+      if (tick) pile.step(1/120,0,false);
+      camera.position.copy(pile.shot.position);
+      camera.lookAt(pile.shot.target);
+      camera.updateMatrixWorld();
+      frustum.setFromProjectionMatrix(matrix.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));
+      for (const [index,batch] of batches.entries()) {
+        if (!batch.geometry.boundingSphere) batch.geometry.computeBoundingSphere();
+        for (let i=counts[index];i<batch.count;i++) {
+          batch.getMatrixAt(i,matrix);
+          sphere.copy(batch.geometry.boundingSphere).applyMatrix4(matrix.premultiply(pile.root.matrixWorld));
+          assert.ok(!frustum.intersectsSphere(sphere),batch.name+' spawned on camera');
+        }
+        counts[index]=batch.count;
+        if (tick>0 && tick<120 && batch.count) {
+          batch.getMatrixAt(0,matrix);
+          entered ||= frustum.containsPoint(new Vector3().setFromMatrixPosition(matrix).multiplyScalar(SCENE_SCALE));
+        }
+      }
+    }
+    assert.equal(counts.reduce((a,b)=>a+b,0),BOLT_COUNT);
+    assert.ok(entered && pile.state.meanHeight<2);
+  } finally { pile.dispose(); }
+});
+
 test('each bolt rises from its chosen end while the opposite end stays supported', async () => {
+  assert.equal(transitionAmount(.25,1),.15625);
   assert.equal(transitionAmount(.5,1),.5);
+  assert.equal(transitionAmount(.75,1),.84375);
   assert.equal(transitionAmount(1,1),1);
   await initPhysics();
   const gravity = 10, physics = createPhysics({gravity,friction:.68}), models = createBoltModels();
@@ -211,27 +269,38 @@ test('each bolt rises from its chosen end while the opposite end stays supported
   }
 });
 
-test('seeking reconstructs Drop and Standing from the seed at their score cues', async () => {
+test('seeking switches the live cue without stepping, resetting or piling up missed releases', async t => {
   await initPhysics();
-  const settings = defaultSetup();
-  const drop = createBoltPile(settings);
-  const standing = createBoltPile(settings);
-  const [opening, lift] = SCORE_CUES;
+  const pile = createBoltPile(defaultSetup());
   try {
-    for (const _ of drop.sampleAt(opening.cycle+1.5*SCORE_CPS)) { /* replay the drop */ }
-    assert.equal(drop.movement,BOLT_STATE.DROP);
-    assert.equal(drop.state.dropTime,1.5);
-    assert.ok(drop.state.emitted>120 && drop.state.emitted<170);
-    for (const _ of standing.sampleAt(lift.cycle)) { /* replay through the cue */ }
-    assert.equal(standing.movement,BOLT_STATE.STANDING);
-    assert.equal(standing.state.emitted,BOLT_COUNT);
-    assert.equal(standing.state.cycle,lift.cycle);
-    standing.step(PHYSICS_STEP,CHORUS_BARS,false);
-    assert.ok(standing.finished);
-  } finally {
-    drop.dispose();
-    standing.dispose();
-  }
+    for (let i=1;i<=120;i++) pile.step(1/120,i/120*SCORE_CPS,true);
+    const before = pile.state;
+    const poses = cast(pile).map(batch=>batch.instanceMatrix.array.slice());
+    const steps = t.mock.method(getPhysicsEngine().World.prototype,'step');
+    const select = (cycle,movement) => {
+      pile.seek(cycle);
+      assert.equal(pile.state.cycle,cycle);
+      assert.equal(pile.movement,movement);
+      assert.equal(pile.activeCue.state,movement);
+    };
+    select(42,BOLT_STATE.ROLLERCOASTER);
+    select(32,BOLT_STATE.SPREAD);
+    select(30,BOLT_STATE.SPREAD);
+    select(2,BOLT_STATE.DROP);
+    select(6,BOLT_STATE.MARCHING);
+    assert.equal(pile.state.elapsed,before.elapsed);
+    assert.equal(pile.state.dropTime,before.dropTime);
+    assert.equal(pile.state.emitted,before.emitted);
+    assert.equal(steps.mock.callCount(),0);
+    cast(pile).forEach((batch,i)=>assert.deepEqual(batch.instanceMatrix.array,poses[i]));
+    steps.mock.restore();
+    pile.step(PHYSICS_STEP,6+PHYSICS_STEP*SCORE_CPS,true);
+    assert.ok(pile.state.emitted<=before.emitted+1);
+    pile.seek(CHORUS_BARS);
+    assert.ok(pile.finished);
+    select(8,BOLT_STATE.MARCHING);
+    assert.ok(!pile.finished);
+  } finally { pile.dispose(); }
 });
 
 test('cue buttons tween the live pile at the current bar, including during the release', async () => {
@@ -249,20 +318,98 @@ test('cue buttons tween the live pile at the current bar, including during the r
     assert.equal(pile.state.emitted,before.emitted);
     pile.step(PHYSICS_STEP,.02,true);
     assert.ok(pile.state.gravity<setup.physics.dropGravity && pile.state.gravity>setup.physics.flightGravity);
-    for (let i=0;i<180;i++) pile.step(PHYSICS_STEP,.4,true);
-    assert.equal(pile.state.emitted,BOLT_COUNT);
+    assert.equal(setup.motion.transitionSeconds,5);
+    for (let i=1;i<150;i++) pile.step(PHYSICS_STEP,.4,true);
+    assert.ok(Math.abs(pile.state.gravity-(setup.physics.flightGravity+before.gravity)/2)<.01);
+    for (let i=150;i<=300;i++) pile.step(PHYSICS_STEP,.4,true);
+    assert.ok(pile.state.emitted>1 && pile.state.emitted<BOLT_COUNT);
     assert.ok(pile.shot.mounted);
     assert.equal(pile.state.gravity,setup.physics.flightGravity);
     const beforeDrop = pile.state;
     pile.selectCue(cue(BOLT_STATE.DROP));
-    assert.equal(pile.state.emitted,BOLT_COUNT);
+    assert.equal(pile.state.emitted,beforeDrop.emitted);
     assert.equal(pile.state.gravity,beforeDrop.gravity);
     assert.equal(pile.state.meanHeight,beforeDrop.meanHeight);
-    for (let i=0;i<70;i++) pile.step(PHYSICS_STEP,.5,true);
+    for (let i=0;i<=300;i++) pile.step(PHYSICS_STEP,.5,true);
     assert.equal(pile.state.gravity,setup.physics.dropGravity);
     assert.ok(!pile.shot.mounted);
-    pile.step(PHYSICS_STEP,1,true);
+    pile.step(PHYSICS_STEP,4.5,true);
     assert.equal(pile.activeCue,cue(BOLT_STATE.STANDING));
+  } finally { pile.dispose(); }
+});
+
+test('Sway pulls the hidden noodle and bolt group around a two-bar ground loop', async () => {
+  await initPhysics();
+  const settings = defaultSetup();
+  settings.physics.swayGravity = 8;
+  const pile = createBoltPile(settings);
+  try {
+    for (let i=0;i<openingTicks;i++) pile.step(1/120,0,false);
+    const pos = pile.root.getObjectByName('Noodle').geometry.attributes.position;
+    const head = () => new Vector3().fromBufferAttribute(pos,22*7)
+      .lerp(new Vector3().fromBufferAttribute(pos,22*7+3),.5);
+    const group = () => {
+      const center = new Vector3(), point = new Vector3(), matrix = new Matrix4();
+      for (const batch of cast(pile)) for (let i=0;i<batch.count;i++) {
+        batch.getMatrixAt(i,matrix);
+        center.add(point.setFromMatrixPosition(matrix));
+      }
+      return center.divideScalar(BOLT_COUNT);
+    };
+    const points = [], centers = [];
+    for (let i=0;i<=1064;i++) {
+      pile.step(PHYSICS_STEP,21+i*PHYSICS_STEP*SCORE_CPS,true);
+      if (i%133===0) {
+        points.push(head());
+        centers.push(group());
+      }
+    }
+    assert.equal(pile.movement,BOLT_STATE.SWAY);
+    assert.equal(pile.state.gravity,8);
+    assert.ok(Math.abs(pile.shot.position.distanceTo(pile.shot.target)/settings.camera.distance-.4)<1e-6);
+    const [start,right,far,left,end] = points;
+    assert.ok(right.x-left.x>10 && far.z-start.z>10 && far.z-end.z>10);
+    // After the five-second cue blend, the trailing bolts trace a loop of
+    // their own. A diagonal back-and-forth path encloses zero area.
+    const loop = centers.slice(4,8);
+    const area = loop.reduce((sum,p,i)=>{
+      const next = loop[(i+1)%loop.length];
+      return sum + p.x*next.z - p.z*next.x;
+    },0)/2;
+    assert.ok(area>25,'the bolt centroid sweeps a broad arc in the ground plane');
+  } finally { pile.dispose(); }
+});
+
+test('joint controls configure all 22 Box3D links at creation and edit them in place', async t => {
+  await initPhysics();
+  const engine = getPhysicsEngine(), settings = defaultSetup();
+  const created = t.mock.method(engine.World.prototype,'createSphericalJoint');
+  const spring = t.mock.method(engine.SphericalJoint.prototype,'enableSpring');
+  const stiffness = t.mock.method(engine.SphericalJoint.prototype,'setSpringHertz');
+  const bend = t.mock.method(engine.SphericalJoint.prototype,'setConeLimit');
+  const twist = t.mock.method(engine.SphericalJoint.prototype,'setTwistLimits');
+  const pile = createBoltPile(settings);
+  try {
+    pile.configurePhysics({...settings.physics,jointStiffness:3,jointBendLimit:45,jointTwistMin:-30,jointTwistMax:60});
+    pile.selectCue(SCORE_CUES.find(cue=>cue.state===BOLT_STATE.MARCHING));
+    assert.equal(created.mock.callCount(),22);
+    for (const call of created.mock.calls) {
+      const opts = call.arguments[2];
+      assert.ok(opts.enableSpring && opts.enableConeLimit && opts.enableTwistLimit);
+      assert.deepEqual([opts.hertz,opts.coneAngle,opts.lowerTwistAngle,opts.upperTwistAngle],
+        [3,Math.PI/4,-Math.PI/6,Math.PI/3]);
+    }
+    pile.configurePhysics({...settings.physics,jointStiffness:0,jointBendLimit:0,jointTwistMin:-45,jointTwistMax:0});
+    pile.configurePhysics({...settings.physics,jointStiffness:6});
+    for (const [i,call] of created.mock.calls.entries()) {
+      for (const setter of [spring,stiffness,bend,twist]) assert.equal(setter.mock.calls[i].this,call.result);
+      assert.deepEqual(spring.mock.calls[i].arguments,[false]);
+      assert.deepEqual(bend.mock.calls[i].arguments,[0]);
+      assert.deepEqual(twist.mock.calls[i].arguments,[-Math.PI/4,0]);
+      assert.deepEqual(stiffness.mock.calls[i+22].arguments,[6]);
+      assert.deepEqual(spring.mock.calls[i+22].arguments,[true]);
+    }
+    assert.equal(created.mock.callCount(),22);
   } finally { pile.dispose(); }
 });
 
@@ -270,6 +417,7 @@ test('marching drives the Tangle joints and pulls standing bolts along the defor
   await initPhysics();
   const joints = t.mock.method(getPhysicsEngine().World.prototype,'createSphericalJoint');
   const settings = defaultSetup();
+  settings.motion.transitionSeconds = 1; // Sample the full March shape during its first bar.
   const pile = createBoltPile(settings);
   const noodle = pile.root.getObjectByName('Noodle');
   const matrix = new Matrix4();
@@ -296,7 +444,7 @@ test('marching drives the Tangle joints and pulls standing bolts along the defor
   }
   const restWidth = ringExtent(0,true), restHeight = ringExtent(0,false);
   try {
-    for (const _ of pile.sampleAt(MARCH_START+1)) { /* replay the first bar of the march */ }
+    playThrough(pile,MARCH_START+1);
     assert.equal(pile.movement,BOLT_STATE.MARCHING);
     assert.equal(joints.mock.callCount(),tubularSegments);
     pile.configurePhysics({...settings.physics,marchGravity:7});
@@ -311,6 +459,13 @@ test('marching drives the Tangle joints and pulls standing bolts along the defor
       'the bones change shape instead of translating as a unit');
     assert.ok(Math.abs(head.y-ringExtent(tubularSegments,false)-FLOOR)<1e-5);
     const before = boltPositions();
+    const groupCenter = before.reduce((sum,p)=>sum.add(p),new Vector3()).multiplyScalar(SCENE_SCALE/BOLT_COUNT);
+    const previousAim = pile.shot.target.clone();
+    pile.step(PHYSICS_STEP,MARCH_START+1,true);
+    const follow = 1-2**(-PHYSICS_STEP/.35);
+    assert.ok(pile.shot.target.distanceTo(previousAim.lerp(groupCenter,follow))<1e-6,
+      'March eases toward the measured bolt centroid');
+    assert.ok(Math.abs(pile.shot.position.distanceTo(pile.shot.target)-settings.camera.distance*.4)<1e-6);
     const markerCycle = MARCH_START+1;
     // With audio muted, the selected cue can still run on the physics clock.
     for (let i=0; i<270; i++) pile.step(PHYSICS_STEP,markerCycle,false);
@@ -355,7 +510,7 @@ test('Rollercoaster lifts the chain and bolts, carries the physical camera, and 
   const lens = spheres.mock.calls.find(call=>call.arguments[0].radius===1.45).this;
   const home = pile.shot.position.clone();
   try {
-    for (const _ of pile.sampleAt(FLIGHT_START+1.5)) { /* seek into the winding climb */ }
+    playThrough(pile,FLIGHT_START+1.5);
     assert.equal(pile.movement,BOLT_STATE.ROLLERCOASTER);
     assert.ok(pile.state.meanHeight>4 && pile.shot.mounted);
     assert.equal(pile.state.gravity,setup.physics.flightGravity);
@@ -363,6 +518,17 @@ test('Rollercoaster lifts the chain and bolts, carries the physical camera, and 
     assert.equal(pile.state.gravity,0);
     assert.ok(pile.state.meanTipDistance<1,'the moving light ends stay close to their assigned stations');
     const pos = pile.root.getObjectByName('Noodle').geometry.attributes.position;
+    const ring = i => new Vector3().fromBufferAttribute(pos,i*7)
+      .lerp(new Vector3().fromBufferAttribute(pos,i*7+3),.5).multiplyScalar(SCENE_SCALE);
+    const previousEye = pile.shot.position.clone(), previousAim = pile.shot.target.clone();
+    pile.step(PHYSICS_STEP,FLIGHT_START+1.5+PHYSICS_STEP*SCORE_CPS,true);
+    const follow = 1-2**(-PHYSICS_STEP/.35);
+    const raisedMount = ring(18);
+    raisedMount.y += 3;
+    assert.ok(pile.shot.position.distanceTo(previousEye.lerp(raisedMount,follow))<1e-5,
+      'the lens follows three units above collider five with damping');
+    assert.ok(pile.shot.target.distanceTo(previousAim.lerp(ring(20),follow))<1e-5,
+      'the aim follows collider three with the same damping');
     const heights = Array.from({length:23},(_,i)=>(pos.getY(i*7)+pos.getY(i*7+3))/2);
     assert.ok(Math.max(...heights)-Math.min(...heights)>5);
     assert.ok(pile.shot.position.distanceTo(home)>2);
@@ -419,16 +585,35 @@ test('Rollercoaster lifts the chain and bolts, carries the physical camera, and 
     const joints = links.mock.calls.map(call=>new Vector3().copy(call.this.getPosition()));
     const solvedLength = joints.slice(1).reduce((sum,p,i)=>sum+p.distanceTo(joints[i]),0);
     assert.ok(Math.abs(spineLength()/solvedLength-2*2.15)<1e-4,'Spread holds twice the flight link scale');
+    const mesh = pile.root.getObjectByName('Noodle');
+    // The damped lens can still move its axis while the held mesh rotates.
+    const identity = new Quaternion();
+    const orbitAngle = () => mesh.quaternion.angleTo(identity);
+    const rotation = orbitAngle();
     const held = pos.array.slice();
     const boltPoses = cast(pile)[0].instanceMatrix.array.slice();
     fly(.5);
     assert.deepEqual(pos.array,held,'the expanded noodle holds its pose');
     assert.notDeepEqual(cast(pile)[0].instanceMatrix.array,boltPoses,'bolt physics continues in Spread');
-    for (let i=0;i<pos.count;i++) assert.ok(pos.getY(i)>=FLOOR-1e-5);
+    assert.ok(Math.abs(orbitAngle()-rotation-setup.motion.spreadRotation*.5*Math.PI/180)<1e-5);
+    const eye = pile.shot.position.clone().divideScalar(SCENE_SCALE);
+    const pivotShift = eye.clone().applyMatrix4(mesh.matrix).sub(eye);
+    assert.ok(Math.hypot(pivotShift.x,pivotShift.z)<1e-5 && pivotShift.y>=-1e-5);
+    const axis = pile.shot.target.clone().sub(pile.shot.position).normalize();
+    assert.ok(axis.clone().applyQuaternion(mesh.quaternion).distanceTo(axis)<1e-5);
+    for (let i=0;i<pos.count;i++) assert.ok(new Vector3().fromBufferAttribute(pos,i).applyMatrix4(mesh.matrix).y>=FLOOR-1e-5);
     assert.ok(pile.state.meanTipDistance<1);
     assert.ok(new Vector3().copy(lens.getPosition()).multiplyScalar(SCENE_SCALE).distanceTo(pile.shot.position)<.01);
+    for (const bar of [30,32,34]) {
+      const before = orbitAngle();
+      pile.step(PHYSICS_STEP,bar,true);
+      assert.equal(pile.movement,BOLT_STATE.SPREAD);
+      assert.deepEqual(pos.array,held);
+      assert.ok(Math.abs(orbitAngle()-before-setup.motion.spreadRotation*PHYSICS_STEP*Math.PI/180)<1e-5);
+    }
     cycle = SPREAD_END;
-    fly(2);
+    fly(setup.motion.transitionSeconds+PHYSICS_STEP);
+    assert.ok(mesh.quaternion.angleTo(new Quaternion())<1e-6);
     assert.equal(pile.movement,BOLT_STATE.STANDING);
     assert.ok(!pile.shot.mounted);
   } finally { pile.dispose(); }
@@ -480,14 +665,14 @@ test('physics controls update released bolts and apply to later releases', async
     assert.ok(Math.abs(pulls[0].value.length()-2.5*basePull)<1e-3);
     pile.configurePhysics(edited);
     force.mock.resetCalls();
-    for (let i=3; i<360; i++) pile.step(1/120,0,false);
+    for (let i=3; i<openingTicks; i++) pile.step(1/120,0,false);
     const last = masses.mock.calls.at(-1).this;
     assert.ok(Math.abs(last.getLinearDamping()-1.4)<1e-6);
     assert.equal(last.getAngularDamping(),2);
     assert.ok(Math.abs(hulls.mock.calls.at(-1).result.getFriction()-.3)<1e-6);
-    pile.step(PHYSICS_STEP,1,true);
+    pile.step(PHYSICS_STEP,4.5,true);
     assert.ok(pile.state.gravity<25 && pile.state.gravity>14);
-    for (let i=1;i<60;i++) pile.step(PHYSICS_STEP,1,true);
+    for (let i=1;i<=300;i++) pile.step(PHYSICS_STEP,4.5,true);
     assert.equal(pile.state.gravity,14);
     assert.ok(Math.abs(ground.getFriction()-.9)<1e-6);
     assert.equal(force.mock.callCount(),0);
@@ -500,11 +685,11 @@ test('physics controls update released bolts and apply to later releases', async
       const start = first.getPosition().x;
       for (let i=0; i<60; i++) {
         first.applyForceToCenter({x:2*first.getMass(),y:0,z:0},true);
-        pile.step(PHYSICS_STEP,1,true);
+        pile.step(PHYSICS_STEP,4.5,true);
       }
       return first.getPosition().x-start;
     };
-    for (let i=0; i<60; i++) pile.step(PHYSICS_STEP,1,true);
+    for (let i=0; i<60; i++) pile.step(PHYSICS_STEP,4.5,true);
     assert.ok(Math.abs(push())<.05);
     pile.configurePhysics({...edited,groundFriction:0});
     assert.ok(Math.abs(firstHull.getFriction()-.3)<1e-6);
@@ -517,13 +702,13 @@ test('physics controls update released bolts and apply to later releases', async
     first.setTransform({x:115,y:FLOOR+.5,z:0},flat);
     first.setLinearVelocity({x:0,y:0,z:0});
     first.setAngularVelocity({x:0,y:0,z:0});
-    for (let i=0; i<60; i++) pile.step(PHYSICS_STEP,1,true);
+    for (let i=0; i<60; i++) pile.step(PHYSICS_STEP,4.5,true);
     assert.ok(first.getPosition().y>FLOOR,'the widened floor supports a bolt beyond the old edge');
 
     pile.configurePhysics({...edited,groundSize:8});
     first.setTransform({x:240,y:FLOOR+3,z:-130},flat);
     first.setLinearVelocity({x:24,y:-4,z:0});
-    for (let i=0;i<120;i++) pile.step(PHYSICS_STEP,1,true);
+    for (let i=0;i<120;i++) pile.step(PHYSICS_STEP,4.5,true);
     assert.ok(first.getPosition().y>FLOOR,'a moving bolt still lands beyond the configured floor width');
 
     const ordered = [...birthX.keys()].sort((a,b)=>birthX.get(a)-birthX.get(b));
@@ -535,7 +720,7 @@ test('physics controls update released bolts and apply to later releases', async
     }
     pulls.length = 0;
     pile.configurePhysics({...edited,groundSize:240,noodlePull:1});
-    pile.step(PHYSICS_STEP,1,true);
+    pile.step(PHYSICS_STEP,4.5,true);
     const [firstPull,lastPull] = oppositeEnds.map(body=>pulls.find(p=>p.body===body).value);
     assert.ok(firstPull.clone().normalize().distanceTo(lastPull.clone().normalize())>.1,
       'bolts at the same horizontal position pull toward different targets');

@@ -17,7 +17,8 @@ export function createScoreTimeline(container, { seek, selectCue, togglePlaying 
   const bar = timeline.querySelector('output');
   let editing = false;
   play.addEventListener('click',togglePlaying);
-  const cueButtons = SCORE_CUES.map(cue => {
+  const stateButtons = SCORE_CUES.filter(cue=>cue.label);
+  const cueButtons = stateButtons.map(cue => {
     const button = document.createElement('button');
     button.type = 'button';
     button.textContent = cue.label;
@@ -48,17 +49,15 @@ export function createScoreTimeline(container, { seek, selectCue, togglePlaying 
   });
   container.append(timeline);
   return {
-    update(cycle, playing, seeking, active) {
+    update(cycle, playing, active) {
       if (!editing) {
         slider.valueAsNumber = cycle;
         showBar(cycle);
       }
       const label = playing ? 'Pause' : 'Play';
       if (play.textContent !== label) play.textContent = label;
-      if (seeking !== (timeline.getAttribute('aria-busy') === 'true'))
-        timeline.setAttribute('aria-busy',String(seeking));
       for (const [i,button] of cueButtons.entries()) {
-        const current = SCORE_CUES[i] === active;
+        const current = stateButtons[i] === active;
         if (current !== button.hasAttribute('aria-current')) {
           if (current) button.setAttribute('aria-current','true');
           else button.removeAttribute('aria-current');

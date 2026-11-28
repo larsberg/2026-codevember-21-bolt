@@ -1,7 +1,7 @@
 :root {
   font-family: ui-sans-serif, system-ui, sans-serif;
   color: #303030;
-  background: #f0e9d9;
+  background: #000;
 }
 * {
   box-sizing: border-box;
@@ -13,14 +13,14 @@ body,
   height: 100%;
   margin: 0;
   overflow: clip;
-  background: #f0e9d9;
+  background: #000;
 }
 .sketch {
   position: relative;
   width: 100%;
   height: 100dvh;
   overflow: clip;
-  background: #f0e9d9;
+  background: #000;
   font-size: 14px;
   line-height: 1.45;
 }
@@ -158,6 +158,9 @@ input[type="range"] {
   border-color: transparent;
   border-radius: 4px;
   background: transparent;
+}
+.drawer-toggle[aria-expanded="false"] {
+  background: #f2f2f2f0;
 }
 .icon-button svg {
   width: 18px;

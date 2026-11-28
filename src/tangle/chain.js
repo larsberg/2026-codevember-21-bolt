@@ -1,9 +1,9 @@
 // From 04-tangle-drafting. Bolt supplies an open, floor-level starting pose.
 import { getPhysicsEngine } from '../physics.js';
 import { createBassPush, defaultBassPush } from './bass-push.js';
-import { Bone, CylinderGeometry, Float32BufferAttribute, Skeleton, SkinnedMesh, Sphere, Uint16BufferAttribute, Vector3, Quaternion } from 'three';
+import { MathUtils, Bone, CylinderGeometry, Float32BufferAttribute, Skeleton, SkinnedMesh, Sphere, Uint16BufferAttribute, Vector3, Quaternion } from 'three';
 export function createChain(shape, motion, outerMaterial, innerMaterial, bass=defaultBassPush(),
-  { initialPoints, length=.4, planar=false, open=false } = {}) {
+  { initialPoints, length=.4, planar=false, open=false, jointSettings } = {}) {
   const engine=getPhysicsEngine();
   const count=Math.round(shape.segments),radius=shape.radius;
   const world=new engine.World({gravity:{x:0,y:-motion.gravity,z:0},enableSleep:false,enableContinuous:true,contactHertz:60,contactDampingRatio:1,contactSpeed:10});
@@ -32,6 +32,8 @@ export function createChain(shape, motion, outerMaterial, innerMaterial, bass=de
   const points=initialPoints ?? [];let angle=shape.seed*.71;
   if(!initialPoints)for(let i=0;i<count;i++){const r=2.1+.009*i;angle+=length/r;points.push(new Vector3(Math.cos(angle)*r,.65+.18*Math.sin(angle*1.7),Math.sin(angle)*r));}
   const rotations=points.map((p,i)=>new Quaternion().setFromUnitVectors(up,new Vector3().subVectors(points[Math.min(count-1,i+1)],points[Math.max(0,i-1)]).normalize()));
+  const {jointStiffness=motion.twistResistance*.25,jointBendLimit=60,
+    jointTwistMin=-90,jointTwistMax=90} = jointSettings ?? {};
   for(let i=0;i<count;i++){
     const body=world.createBody({type:'dynamic',position:points[i],rotation:rotations[i],
       linearDamping:motion.damping,angularDamping:motion.damping,
@@ -44,8 +46,9 @@ export function createChain(shape, motion, outerMaterial, innerMaterial, bass=de
     const joint=world.createSphericalJoint(bodies[i-1],body,{
       localFrameA:{position:bodies[i-1].getLocalPoint(pivot),rotation:rotations[i-1].clone().invert().multiply(frame)},
       localFrameB:{position:body.getLocalPoint(pivot),rotation:rotations[i].clone().invert().multiply(frame)},
-      collideConnected:false,enableConeLimit:true,coneAngle:Math.PI/3,enableTwistLimit:true,lowerTwistAngle:-Math.PI/2,upperTwistAngle:Math.PI/2,
-      enableSpring:motion.twistResistance>0,hertz:motion.twistResistance*.25,dampingRatio:.7
+      collideConnected:false,enableConeLimit:true,coneAngle:MathUtils.degToRad(jointBendLimit),enableTwistLimit:true,
+      lowerTwistAngle:MathUtils.degToRad(jointTwistMin),upperTwistAngle:MathUtils.degToRad(jointTwistMax),
+      enableSpring:jointStiffness>0,hertz:jointStiffness,dampingRatio:.7
     });joints.push(joint);
   }
   let settings=motion,accumulator=0,grab=null;
@@ -77,6 +80,14 @@ export function createChain(shape, motion, outerMaterial, innerMaterial, bass=de
   sync();
   return {outer,core,bodies,bones,skeleton,world,
     configure(m,bassSettings){settings=m;if(bassSettings)bassPush.configure(bassSettings);world.setGravity({x:0,y:-m.gravity,z:0});for(let i=0;i<count;i++){bodies[i].setLinearDamping(m.damping);bodies[i].setAngularDamping(m.damping);shapes[i].setFriction(m.colliderFriction);}for(const j of joints){j.enableSpring(m.twistResistance>0);j.setSpringHertz(m.twistResistance*.25);}},
+    configureJoints({jointStiffness,jointBendLimit,jointTwistMin,jointTwistMax}) {
+      for (const joint of joints) {
+        joint.enableSpring(jointStiffness>0);
+        joint.setSpringHertz(jointStiffness);
+        joint.setConeLimit(MathUtils.degToRad(jointBendLimit));
+        joint.setTwistLimits(MathUtils.degToRad(jointTwistMin),MathUtils.degToRad(jointTwistMax));
+      }
+    },
     triggerBass(strength=1){bassPush.trigger(strength);},get bassState(){return bassPush.state;},
     update(dt,guide){accumulator+=Math.min(dt,.05);while(accumulator>=1/120){tick(guide);accumulator-=1/120;}sync();},
     drag(index,target){grab={index:Math.max(0,Math.min(count-1,index)),target:target.clone()};},move(target){grab?.target.copy(target);},release(){grab=null;},

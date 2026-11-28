@@ -32,8 +32,8 @@ test('the inherited setup API round-trips the studio and rejects foreign writes'
     setup.motion = { ...setup.motion, speed: 1.75, playing: false, transitionSeconds:2.4 };
     Object.assign(setup.physics,{ dropGravity:28, gravity:14, boltFriction:.37, groundFriction:1.1, groundSize:315,
       linearDamping:1.2, angularDamping:2.3, restitution:.24, standingLift:87, noodlePull:2.25, marchStride:.75, marchSway:3, marchBoneLength:58,marchHeight:30,spreadGravity:.75 });
-    Object.assign(setup.motion,{coilTurns:2.75,coilRadius:72,coilRate:-.5,flightHeight:23,spreadSize:5,spreadWinding:25});
-    Object.assign(setup.physics,{marchGravity:15,flightGravity:.3,flightStiffness:124,flightDamping:1.2});
+    Object.assign(setup.motion,{coilTurns:2.75,coilRadius:72,coilRate:-.5,flightHeight:23,spreadSize:5,spreadWinding:25,spreadRotation:-15});
+    Object.assign(setup.physics,{marchGravity:15,flightGravity:.3,flightStiffness:124,flightDamping:1.2,jointStiffness:5,jointBendLimit:36,jointTwistMin:-25,jointTwistMax:75});
     setup.lighting.directional.height = 17;
     setup.lighting.spotlight.enabled = true;
     setup.lighting.fill.castShadow = true;
@@ -53,6 +53,7 @@ test('the inherited setup API round-trips the studio and rejects foreign writes'
     setup.paletteId = 'glacier';
     setup.camera.distance = 12;
     setup.visibility.fps = true;
+    setup.visibility.noodle = true;
 
     assert.equal((await request('PUT', setup, '20-cocoon')).status, 409);
     assert.equal((await request('PUT', setup)).status, 200);
@@ -68,6 +69,7 @@ test('the inherited setup API round-trips the studio and rejects foreign writes'
     assert.deepEqual((await request('GET')).value, setup);
 
     assert.deepEqual(validateSetup({}), defaults);
+    assert.equal(validateSetup({visibility:{fps:true}}).visibility.noodle,false);
     const oldGravity = validateSetup({physics:{gravity:13}}).physics;
     assert.equal(oldGravity.marchGravity,13);
     assert.equal(oldGravity.flightGravity,1.2);

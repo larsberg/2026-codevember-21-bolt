@@ -12,17 +12,23 @@ export const fields = {
   generation: { seed: ['Seed', 21, 0, 0xffffffff, 1] },
   motion: {
     playing: ['Playing', true], speed: ['Motion speed (×)', 1, .25, 3, .05],
-    transitionSeconds: ['State transition (seconds)', 1, .1, 5, .1],
+    transitionSeconds: ['State transition (seconds)', 5, .1, 10, .1],
     coilTurns: ['Turns at full coil', 2.4, 0, 3, .05],
     coilRadius: ['Coil width (%)', 92, 0, 96, 1],
     coilRate: ['Winding speed (turns per bar)', .6, -1.5, 1.5, .05],
     spreadSize: ['Spread size', 6, 1, 10, .1],
+    spreadRotation: ['Spread rotation (°/second)', 24, -90, 90, 1],
     spreadWinding: ['Spread opening winding (% of Rollercoaster)', 30, 0, 100, 1],
     flightHeight: ['Flight height', 15, 0, 32, .5],
   },
   physics: {
+    jointStiffness: ['Joint spring stiffness (Hz)', 1.75, 0, 20, .05],
+    jointBendLimit: ['Joint bend limit (°)', 60, 0, 180, 1],
+    jointTwistMin: ['Joint twist minimum (°)', -90, -180, 0, 1],
+    jointTwistMax: ['Joint twist maximum (°)', 90, 0, 180, 1],
     dropGravity: ['Drop gravity', 32, 0, 80, .1],
     gravity: ['Standing gravity', 10, 0, 40, .1],
+    swayGravity: ['Sway gravity', 10, 0, 40, .1],
     marchGravity: ['Marching gravity', 10, 0, 40, .1],
     flightGravity: ['Rollercoaster gravity', 1.2, 0, 40, .1],
     spreadGravity: ['Spread gravity', 1.2, 0, 40, .1],
@@ -41,15 +47,15 @@ export const fields = {
     marchHeight: ['March bone height (%)', 45, 10, 100, 1],
     marchBoneLength: ['March bone length (%)', 33, 10, 100, 1],
   },
-  drafting: { darkMode: ['Dark Mode', false] },
-  darkPalette: backgroundFields('#252d3a', '#141920'),
+  drafting: { darkMode: ['Dark Mode', true] },
+  darkPalette: backgroundFields('#000000', '#000000'),
   studio: { ...backgroundFields('#fffdf7', '#f0e9d9'), exposure: ['Exposure', 1, .1, 3, .01], shadowOpacity: ['Shadow opacity', .48, 0, 1, .01] },
   bloom: { enabled: ['Enable bloom', false], strength: ['Bloom strength', .85, 0, 4, .05], radius: ['Bloom radius', .45, 0, 1, .01], threshold: ['Bloom threshold', 1.4, 0, 3, .01] },
   focus: { enabled: ['Tilt blur', false], tilt: ['Sharp band angle °', 0, -85, 85, 1], band: ['Sharp band half-width', .18, .02, .5, .01], strength: ['Blur amount', 1.5, 0, 8, .1], offset: ['Band vertical offset', 0, -.5, .5, .01] },
   audio: {
     enabled: ['Sound', true], volume: ['Master volume', .3, 0, 1, .01],
   },
-  visibility: { fps: ['Show frame-rate meter', false] },
+  visibility: { fps: ['Show frame-rate meter', false], noodle: ['Show noodle wireframe', false] },
   camera: {
     yaw: ['Yaw', DEFAULT_CAMERA.yaw, -360, 360, .1], elevation: ['Elevation', DEFAULT_CAMERA.elevation, -85, 85, .1],
     distance: ['Distance', DEFAULT_CAMERA.distance, .1, 10000, 'any'],
@@ -94,6 +100,7 @@ export function validateSetup(value) {
   }
   const savedPhysics = value.physics;
   if (savedPhysics?.gravity !== undefined) result.physics.marchGravity = savedPhysics.gravity;
+  if (savedPhysics?.gravity !== undefined) result.physics.swayGravity = savedPhysics.gravity;
   if (savedPhysics?.flightGravity !== undefined) result.physics.spreadGravity = savedPhysics.flightGravity;
   if (savedPhysics?.friction !== undefined) {
     value = { ...value, physics: {

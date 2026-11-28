@@ -13,6 +13,7 @@ import { initPhysics } from './physics.js';
 import { createScore } from './score.js';
 import { CHORUS_BARS } from './score-cues.js';
 import { createScoreTimeline } from './score-timeline.js';
+import { VERTICAL_FOV } from './noodle-camera.js';
 import { createBoltPile } from './bolt-pile.js';
 import { FLOOR, SCENE_SCALE } from './bolt-choreography.js';
 import { createControls } from './controls.js';
@@ -28,7 +29,11 @@ import { applyStudioPalette } from './studio-palettes.js';
 import { createSceneEffects } from './scene-effects.js';
 let settings = defaultSetup(), setupLoadError;
 try { settings = await requestSetup(); } catch (error) { setupLoadError = error.message; console.warn(error.message); }
-await initPhysics();
+const score = createScore();
+const [standingNotes] = await Promise.all([
+  score.prepareNotes().catch(error => { console.warn(error); return []; }),
+  initPhysics(),
+]);
 const canvas = document.querySelector('canvas');
 const renderer = new WebGLRenderer({ canvas, antialias: true, stencil: true, powerPreference: 'high-performance' });
 renderer.localClippingEnabled = true;
@@ -39,7 +44,7 @@ const scene = new Scene();
 const paperTint = new Color();
 scene.background = new Color();
 // Preserve the studio camera range.
-const camera = new PerspectiveCamera(42, innerWidth / innerHeight, .1, 900);
+const camera = new PerspectiveCamera(VERTICAL_FOV, innerWidth / innerHeight, .1, 900);
 const groundCamera = camera.clone();
 const orbit = new OrbitControls(groundCamera, canvas);
 configureOrbitInputs(orbit);
@@ -75,59 +80,31 @@ const spotlight = new SpotLight(); spotlight.shadow.mapSize.set(2048, 2048);
 spotlight.shadow.camera.near = 1; spotlight.shadow.camera.far = 240; scene.add(spotlight, spotlight.target);
 const effects = createSceneEffects(renderer, scene, camera, { clampBeauty: false });
 
-const score = createScore();
 let simulation;
-let seekRevision = 0, seekTarget;
-function installSimulation(candidate) {
+function rebuild(next) {
+  const candidate = createBoltPile(next,standingNotes);
   candidate.resize(innerWidth, innerHeight);
   simulation?.dispose();
   simulation = candidate;
   scene.add(simulation.root);
   invalidateShadows();
-}
-function rebuild(next) {
-  seekRevision++;
-  seekTarget = undefined;
-  installSimulation(createBoltPile(next));
   score.reset();
 }
 rebuild(settings);
 let controls, lightingControls, materialControls;
 const lights = { directional: light, hemisphere, spotlight, fill };
 const finished = () => simulation.finished && score.finished;
-const playing = () => settings.motion.playing && (seekTarget !== undefined || !finished());
-const running = () => playing() && seekTarget === undefined && !document.hidden;
+const playing = () => settings.motion.playing && !finished();
+const running = () => playing() && !document.hidden;
 
-async function seek(cycle) {
+function seek(cycle) {
   if (!Number.isFinite(cycle)) return;
-  const target = Math.max(0, Math.min(CHORUS_BARS,cycle));
-  const revision = ++seekRevision;
-  seekTarget = target;
+  const target = Math.max(0,Math.min(CHORUS_BARS,cycle));
+  score.seek(target);
+  simulation.seek(target);
   syncSound();
-  let candidate;
-  try {
-    // Reconstruct the seeded performance at the requested bar.
-    candidate = createBoltPile(settings);
-    let deadline = performance.now()+8;
-    for (const _ of candidate.sampleAt(target)) {
-      if (revision !== seekRevision) return;
-      if (performance.now() < deadline) continue;
-      await new Promise(resolve=>requestAnimationFrame(resolve));
-      deadline = performance.now()+8;
-    }
-    if (revision !== seekRevision) return;
-    candidate.configure(settings);
-    installSimulation(candidate);
-    candidate = undefined;
-    score.seek(target);
-  } finally {
-    candidate?.dispose();
-    if (revision === seekRevision) {
-      seekTarget = undefined;
-      syncSound();
-      controls?.set(settings);
-    }
-  }
+  timeline.update(target,playing(),simulation.activeCue);
+  controls?.set(settings);
 }
 
 function syncSound() {
@@ -135,12 +112,8 @@ function syncSound() {
 }
 
 function selectCue(cue) {
-  const wasSeeking = seekTarget !== undefined;
-  seekRevision++;
-  seekTarget = undefined;
   simulation.selectCue(cue);
-  if (wasSeeking) syncSound();
-  timeline.update(score.cycle,playing(),false,simulation.activeCue);
+  timeline.update(score.cycle,playing(),simulation.activeCue);
 }
 
 function invalidateShadows() {
@@ -314,7 +287,7 @@ const actions = {
   },
 };
 const timeline = createScoreTimeline(canvas.parentElement, {
-  seek: cycle => void seek(cycle).catch(console.error),
+  seek,
   selectCue,
   togglePlaying: actions.togglePlaying,
 });
@@ -382,14 +355,15 @@ renderer.setAnimationLoop(now => {
   if (running()) {
     simulation.shot.setBase(groundCamera.position,orbit.target);
     const ended = score.tick(dt);
-    if (simulation.step(dt*settings.motion.speed,score.cycle,score.advancing)) invalidateShadows();
+    const followDropClock = settings.audio.enabled && standingNotes.length>0;
+    if (simulation.step(dt*settings.motion.speed,score.cycle,score.advancing,followDropClock)) invalidateShadows();
     if (ended || finished()) {
       syncSound();
       controls?.set(settings);
     }
   }
   render();
-  timeline.update(seekTarget ?? score.cycle,playing(),seekTarget !== undefined,simulation.activeCue);
+  timeline.update(score.cycle,playing(),simulation.activeCue);
   controls?.frame();
 });
 document.addEventListener('visibilitychange', () => {
@@ -408,7 +382,6 @@ const sketch = {
 window.__boltSketch = sketch;
 const detachPlayer = attachPlayerBridge(sketch);
 window.addEventListener('pagehide', () => {
-  seekRevision++;
   renderer.setAnimationLoop(null);
   detachPlayer();
   score.dispose();

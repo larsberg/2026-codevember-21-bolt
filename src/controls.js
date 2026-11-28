@@ -39,10 +39,11 @@ export function createControls({settings,change,applySeed,save,reload,copySettin
         <section id="panel-motion" role="tabpanel" aria-labelledby="tab-motion" hidden>
           ${group('motion',['speed','transitionSeconds'])}
           <p class="control-heading">Flight motion</p>
-          ${group('motion',['coilTurns','coilRadius','coilRate','flightHeight','spreadSize','spreadWinding'])}
+          ${group('motion',['coilTurns','coilRadius','coilRate','flightHeight','spreadSize','spreadWinding','spreadRotation'])}
         </section>
         <section id="panel-physics" role="tabpanel" aria-labelledby="tab-physics" hidden>${group('physics')}</section>
         <section id="panel-drafting" role="tabpanel" aria-labelledby="tab-drafting" hidden>
+          ${field('visibility','noodle')}
           ${field('drafting','darkMode')}
           <details class="material-group dark-colors" open><summary>Dark Mode colors</summary>${group('darkPalette')}</details>
         </section>

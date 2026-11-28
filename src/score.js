@@ -7,7 +7,7 @@ export function createScore(load = () => import('@strudel/web'), readChorus = lo
   let wanted = false, silentPlayback = false, ready = false, disposed = false;
   let finished = false, musicNotes = 0;
   let tempo = 1, baseCps;
-  let chorus;
+  let chorus, patternReady;
   let offset = 0, seekRevision = 0;
 
   function unlock() {
@@ -19,8 +19,37 @@ export function createScore(load = () => import('@strudel/web'), readChorus = lo
     });
   }
 
+  // Evaluate once without an AudioContext so muted playback and timeline seeks
+  // can follow the same note attacks, rests and ties as the audio scheduler.
+  function prepareNotes() {
+    patternReady ??= (async () => {
+      const [library, source] = await Promise.all([load(), readChorus()]);
+      api = library;
+      await api.evalScope({ mini: api.mini, note: api.note, stack: api.stack, slowcat: api.slowcat });
+      const reader = api.repl({getTime:()=>0, transpiler:api.transpiler, defaultOutput() {}});
+      chorus = await reader.evaluate(source,false);
+      if (!chorus) throw reader.state.evalError ?? new Error('Could not read the chorus.');
+      baseCps = reader.scheduler.cps;
+      const notes = new Map();
+      for (const hap of chorus.queryArc(0,chorusBars)) {
+        const start = +hap.whole.begin;
+        if (!hap.hasOnset() || hap.value.s!=='triangle') continue;
+        // Follow the upper voice through its rests; use the keys in the instrumental bookends.
+        if (start>=11 && start<49.25 && !hap.value.vib) continue;
+        const end = +hap.endClipped, gain = hap.value.gain;
+        const chord = notes.get(start);
+        if (chord) {
+          chord.end = Math.max(chord.end,end);
+          chord.gain = Math.max(chord.gain,gain);
+        } else notes.set(start,{start,end,gain});
+      }
+      return [...notes.values()].sort((a,b)=>a.start-b.start);
+    })().catch(error => { patternReady = undefined; throw error; });
+    return patternReady;
+  }
+
   async function prepare() {
-    api = await load();
+    await prepareNotes();
     if (disposed) return;
     context = api.getAudioContext();
     unlock();
@@ -36,11 +65,8 @@ export function createScore(load = () => import('@strudel/web'), readChorus = lo
         return api.webaudioOutput(mixed, deadline, duration, cps, time);
       },
     });
-    await api.evalScope({ mini: api.mini, note: api.note, stack: api.stack, slowcat: api.slowcat });
-    chorus = await repl.evaluate(await readChorus(), false);
-    if (!chorus) throw repl.state.evalError ?? new Error('Could not read the chorus.');
+    await repl.setPattern(chorus,false);
     if (disposed) return;
-    baseCps = repl.scheduler.cps;
     repl.setCps(baseCps * tempo);
     ready = true;
     if (wanted) unlock();
@@ -92,7 +118,7 @@ export function createScore(load = () => import('@strudel/web'), readChorus = lo
       musicNotes = 0;
       seek(0);
     },
-    seek,
+    seek, prepareNotes,
     configure(value, playing, speed = 1) {
       const nextSilent = !disposed && playing && value.enabled && value.volume === 0;
       if (nextSilent && !silentPlayback && (repl?.scheduler.started || starting)) seek(position());
